@@ -15,6 +15,10 @@ launch-type = "singleton"
 [[needs.module]]
 id = "/com.amazon.kepler.webview.module@IWebView"
 
+[os.version]
+target = "2.0"
+min = "2.0"
+
 [wants]
 [[wants.service]]
 id = "com.amazon.inputmethod.service"
