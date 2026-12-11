@@ -1,0 +1,136 @@
+/**
+ * Continue-watching persistence.
+ *
+ * Two trackers feed one store:
+ * 1. MEDIA_DATA messages from keepfast (documented 'progress' shape).
+ * 2. Our own fallback records written from PLAYER_EVENT timeupdate/ended,
+ *    keyed by the id we embedded — so progress works for imdb-embeds too.
+ *
+ * localStorage key: 'progress'. Pure functions are exported for tests;
+ * storage access is guarded (private mode / cleared storage must not crash).
+ */
+
+const STORAGE_KEY = "progress";
+
+export interface ProgressRecord {
+  /** Our stable item id (e.g. "omdb:tt0133093"). */
+  id: string;
+  /** "movie" | "series" */
+  type: "movie" | "series";
+  title: string;
+  /** Seconds watched. */
+  watched: number;
+  /** Duration in seconds, when known. */
+  duration: number | null;
+  /** Epoch ms. */
+  last_updated: number;
+  /** Episode identity for series, when known. */
+  season?: number;
+  episode?: number;
+}
+
+function safeParse(json: string | null): unknown {
+  if (!json) return null;
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+export function loadProgress(): ProgressRecord[] {
+  if (typeof localStorage === "undefined") return [];
+  const parsed = safeParse(localStorage.getItem(STORAGE_KEY));
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (r): r is ProgressRecord =>
+      !!r && typeof r === "object" && typeof (r as ProgressRecord).id === "string"
+  );
+}
+
+function saveProgress(records: ProgressRecord[]): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  } catch {
+    // storage full/blocked: progress is best-effort
+  }
+}
+
+/** Upsert one record (by id), most recently updated last. */
+export function upsertProgress(record: ProgressRecord): void {
+  const all = loadProgress().filter((r) => r.id !== record.id);
+  all.push(record);
+  saveProgress(all.slice(-50));
+}
+
+export function getProgress(id: string): ProgressRecord | undefined {
+  return loadProgress().find((r) => r.id === id);
+}
+
+/** Records worth showing in a Continue Watching row (partially watched). */
+export function continueWatching(): ProgressRecord[] {
+  return loadProgress()
+    .filter((r) => r.watched > 30 && (r.duration == null || r.watched < r.duration * 0.97))
+    .sort((a, b) => b.last_updated - a.last_updated)
+    .slice(0, 10);
+}
+
+/** Short human label for a Continue Watching card ("42 min left", "18 min in"). */
+export function formatProgressLabel(record: ProgressRecord): string {
+  const m = Math.floor(record.watched / 60);
+  if (record.duration != null && record.duration > record.watched) {
+    const left = Math.max(1, Math.round((record.duration - record.watched) / 60));
+    return `${left} min left`;
+  }
+  return `${m} min in`;
+}
+
+/**
+ * Progress storage key: item id, plus per-episode keying for series so
+ * S1E1 and S1E2 keep separate positions. Format: "{itemId}:s{n}e{n}".
+ */
+export function progressKey(itemId: string, season?: number, episode?: number): string {
+  if (season != null && episode != null) {
+    return `${itemId}:s${season}e${episode}`;
+  }
+  return itemId;
+}
+
+/**
+ * Continue-watching label for a record. Series show "Show · S1E3 — 20 min
+ * left"; movies just "20 min left"/"18 min in".
+ */
+export function continueLabel(record: ProgressRecord): string {
+  const time = formatProgressLabel(record);
+  if (record.type === "series" && record.season != null && record.episode != null) {
+    return `S${record.season}E${record.episode} — ${time}`;
+  }
+  return time;
+}
+
+/**
+ * Map an MEDIA_DATA payload (documented 'progress' shape) into our record
+ * when it carries a recognizable TMDB/imdb key. Returns null if unusable.
+ */
+export function fromMediaData(
+  data: unknown,
+  /** our id for the currently embedded item */
+  currentId: string,
+  type: "movie" | "series",
+  title: string
+): ProgressRecord | null {
+  if (!data || typeof data !== "object") return null;
+  const d = data as Record<string, unknown>;
+  const watched = Number(d.progress ?? d.currentTime ?? d.watched);
+  const duration = Number(d.duration ?? d.runtime);
+  if (!Number.isFinite(watched) || watched <= 0) return null;
+  return {
+    id: currentId,
+    type,
+    title,
+    watched,
+    duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+    last_updated: Date.now(),
+  };
+}

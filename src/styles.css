@@ -1,0 +1,1005 @@
+/* ============================================================
+   Sing TV — design tokens & base
+   Dark charcoal, mint accent, Liquid-Glass-inspired surfaces.
+   Depth comes from layered rgba gradients ONLY — no
+   backdrop-filter blur (too costly on TV hardware).
+   8px spacing scale throughout.
+   ============================================================ */
+
+:root {
+  --bg: #0b1018;
+  --panel: rgba(255, 255, 255, 0.04);
+  --panel-hover: rgba(255, 255, 255, 0.07);
+  --panel-border: rgba(255, 255, 255, 0.12);
+  --panel-highlight: rgba(255, 255, 255, 0.18);
+  --accent: #83dfca;
+  --accent-strong: #a8f0df;
+  --accent-ink: #06251d;
+  --text: #f2f6f9;
+  --muted: #9fb0c2;
+  --radius-lg: 24px;
+  --radius-md: 16px;
+  --radius-sm: 12px;
+  --font-display: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Segoe UI", system-ui, sans-serif;
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden; /* page never scrolls; rows scroll internally */
+}
+
+body {
+  /* subtle radial depth: lighter center-top fading to near-black edges */
+  background:
+    radial-gradient(140% 100% at 50% 0%, #141d2b 0%, #0d1420 45%, #080c13 100%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 17px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: default; /* remote-driven, not pointer-driven */
+}
+
+button::-moz-focus-inner {
+  border: 0;
+}
+
+:focus {
+  outline: none; /* we render our own visible focus treatment */
+}
+
+/* ================================================
+   App shell
+   ================================================ */
+
+.app-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 0 3vw;
+}
+
+.screen {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ================================================
+   Liquid-glass surfaces (layered rgba, no blur)
+   ================================================ */
+
+.glass {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.03) 100%);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    inset 0 1px 0 var(--panel-highlight),
+    0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.glass.is-focused {
+  background: linear-gradient(180deg, rgba(131, 223, 202, 0.14) 0%, rgba(131, 223, 202, 0.05) 100%);
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 0 0 2px var(--accent),
+    0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+/* ================================================
+   Focus treatments
+   ================================================ */
+
+.focusable.is-focused {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.focus-scale {
+  transition: transform 140ms ease-out;
+}
+
+.focus-scale.is-focused {
+  transform: scale(1.04);
+}
+
+/* ================================================
+   Typography
+   ================================================ */
+
+.display-lg {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+
+.title-md {
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.body-lg {
+  font-size: 19px;
+  line-height: 1.55;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.brand-accent {
+  color: var(--accent);
+}
+
+/* ================================================
+   Top bar — slim, transparent-to-gradient
+   ================================================ */
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0 12px;
+  flex-shrink: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 100%);
+}
+
+.top-bar .spacer {
+  flex: 1;
+}
+
+.brand-mark {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.brand-mark .tv {
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  font-size: 13px;
+  text-transform: uppercase;
+}
+
+/* ================================================
+   Buttons
+   ================================================ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 24px;
+  border-radius: 999px; /* pill */
+  font-size: 18px;
+  font-weight: 650;
+  border: 1px solid var(--panel-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03));
+  box-shadow: inset 0 1px 0 var(--panel-highlight);
+}
+
+.btn.is-focused {
+  background: linear-gradient(180deg, var(--accent-strong), var(--accent));
+  border-color: var(--accent-strong);
+  color: var(--accent-ink);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 0 0 2px rgba(131, 223, 202, 0.5);
+}
+
+.btn-pill {
+  border-radius: 999px;
+}
+
+/* ================================================
+   Rows & poster cards
+   ================================================ */
+
+.row-section {
+  margin-top: 0;
+  min-height: 0;
+  flex-shrink: 0;
+}
+
+.row-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px 2px 10px;
+}
+
+.row-header .demo-tag {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: rgba(131, 223, 202, 0.1);
+  border: 1px solid rgba(131, 223, 202, 0.3);
+  padding: 1px 10px;
+  border-radius: 999px;
+}
+
+.row-scroller {
+  display: flex;
+  gap: 24px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 8px 2px 16px;
+  scrollbar-width: none;
+}
+
+.row-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+/* Poster card: image fills, text overlays bottom scrim */
+.card {
+  flex: 0 0 auto;
+  width: 240px;
+  padding: 0;
+  text-align: left;
+  overflow: hidden;
+  position: relative;
+}
+
+.card .poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: inherit;
+  overflow: hidden;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+}
+
+.card .poster-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.card-scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 60%;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.85) 100%);
+  pointer-events: none;
+}
+
+.card-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card-overlay .t {
+  font-size: 19px;
+  font-weight: 650;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-overlay .s {
+  font-size: 14px;
+  color: var(--muted);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.card-overlay .s .brand-accent {
+  color: var(--accent);
+}
+
+.type-badge {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  color: var(--muted);
+}
+
+.type-badge.series {
+  color: var(--accent);
+  border-color: rgba(131, 223, 202, 0.4);
+}
+
+/* Image fallback tile (missing poster / failed load) */
+.img-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  background: linear-gradient(150deg, #1a2f3b 0%, #0e1a24 60%, #122b33 100%);
+}
+
+.img-fallback .if-mark {
+  font-size: 30px;
+  color: rgba(131, 223, 202, 0.5);
+}
+
+.img-fallback .if-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 17px;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.img-pending {
+  position: absolute;
+  inset: 0;
+}
+
+/* ================================================
+   Continue Watching (16:9 backdrop cards)
+   ================================================ */
+
+.cw-card {
+  flex: 0 0 auto;
+  width: 320px;
+  padding: 0;
+  text-align: left;
+  overflow: hidden;
+  position: relative;
+}
+
+.cw-card .backdrop-img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+}
+
+.cw-card .t {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 34px;
+  font-size: 18px;
+  font-weight: 650;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cw-card .s {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.cw-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.cw-progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+/* ================================================
+   Search
+   ================================================ */
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px;
+  font-size: 20px;
+  border-radius: var(--radius-md);
+}
+
+.search-box input {
+  flex: 1;
+  background: none;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.search-box input::placeholder {
+  color: var(--muted);
+}
+
+.search-hint {
+  padding: 12px 4px;
+}
+
+.status-block {
+  margin: 8vh auto 0;
+  max-width: 720px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+}
+
+.spinner {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 4px solid var(--panel-border);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.result-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  overflow-y: auto;
+  padding: 12px 2px 24px;
+  min-height: 0;
+  scrollbar-width: none;
+}
+
+.result-grid::-webkit-scrollbar {
+  display: none;
+}
+
+.result-grid .card {
+  width: 210px;
+}
+
+.load-more-row {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 24px;
+}
+
+/* ================================================
+   Details
+   ================================================ */
+
+.details-layout {
+  display: flex;
+  gap: 32px;
+  padding: 12px 0 24px;
+  min-height: 0;
+  flex: 1;
+}
+
+.details-poster {
+  flex: 0 0 300px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  align-self: flex-start;
+  padding: 0;
+}
+
+.details-poster .poster-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.details-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  padding: 20px 24px;
+  border-radius: var(--radius-lg);
+  scrollbar-width: none;
+}
+
+.details-body::-webkit-scrollbar {
+  display: none;
+}
+
+.fact-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fact-chip {
+  font-size: 15px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+}
+
+.fact-chip.rating {
+  color: var(--accent);
+  border-color: rgba(131, 223, 202, 0.45);
+  font-weight: 700;
+}
+
+.details-section h3 {
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.details-section p {
+  font-size: 19px;
+  line-height: 1.6;
+}
+
+.back-row {
+  padding: 12px 0 8px;
+  flex-shrink: 0;
+}
+
+/* ================================================
+   Footer hint bar — subtle, bottom-left
+   ================================================ */
+
+.hint-bar {
+  flex-shrink: 0;
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  padding: 4px 4px 10px;
+  font-size: 12.5px;
+  color: rgba(159, 176, 194, 0.55);
+}
+
+.hint-bar .key {
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  padding: 0 7px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  margin-right: 5px;
+}
+
+.demo-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+/* ================================================
+   Player (always-fullscreen keepfast embed)
+   ================================================ */
+
+.player-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.player-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+.player-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.player-loading .status-block {
+  pointer-events: auto;
+}
+
+/* Overlay */
+.player-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 24px 3vw;
+  background: linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0) 22%, rgba(0,0,0,0) 70%, rgba(0,0,0,0.6) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.player-overlay.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.overlay-top,
+.overlay-bottom {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.scrubber-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.scrubber {
+  display: block;
+  width: 100%;
+  padding: 10px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.scrubber-track {
+  height: 10px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.scrubber-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 5px;
+  transition: width 200ms linear;
+}
+
+.scrubber.is-focused .scrubber-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.scrubber-hint {
+  font-size: 13px;
+  color: var(--accent);
+  text-align: center;
+}
+
+.scrubber-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 15px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay-btn {
+  min-width: 120px;
+  justify-content: center;
+}
+
+/* ================================================
+   Episode picker — poster-like episode cards
+   ================================================ */
+
+.picker-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.picker-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.ep-pill {
+  flex: 0 0 auto;
+  width: 200px;
+  padding: 14px 16px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: var(--radius-md);
+}
+
+.ep-pill .ep-num {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.ep-pill .ep-title {
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ep-pill.is-focused {
+  background: linear-gradient(180deg, rgba(131, 223, 202, 0.16), rgba(131, 223, 202, 0.06));
+  border-color: var(--accent);
+}
+
+/* Home empty state */
+.home-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ================================================
+   Hero zone — featured backdrop, top of Home
+   ================================================ */
+
+.hero {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin: 8px 0 16px;
+}
+
+.hero .hero-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hero .hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(8, 12, 19, 0.92) 0%, rgba(8, 12, 19, 0.55) 45%, rgba(8, 12, 19, 0.15) 100%);
+}
+
+.hero .hero-text {
+  position: absolute;
+  left: 36px;
+  bottom: 28px;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hero .hero-text .display-lg {
+  font-size: 40px;
+}
+
+.hero .hero-text .muted {
+  font-size: 17px;
+  color: rgba(242, 246, 249, 0.75);
+}
+
+/* hero with no backdrop: subtle glass panel with gradient */
+.hero:not(:has(.hero-img)) {
+  background: linear-gradient(120deg, rgba(131, 223, 202, 0.08) 0%, rgba(255, 255, 255, 0.02) 55%, rgba(0, 0, 0, 0.2) 100%);
+  border: 1px solid var(--panel-border);
+}
+
+/* ================================================
+   Logo
+   ================================================ */
+
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.logo-mark {
+  flex-shrink: 0;
+  filter: drop-shadow(0 4px 14px rgba(131, 223, 202, 0.25));
+}
+
+.logo-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.1;
+}
+
+.logo-word {
+  font-family: var(--font-display);
+  font-size: calc(var(--logo-size, 40px) * 0.62);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.logo-tagline {
+  font-size: calc(var(--logo-size, 40px) * 0.22);
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ================================================
+   Splash / loading screen
+   ================================================ */
+
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(140% 100% at 50% 0%, #141d2b 0%, #0d1420 45%, #080c13 100%),
+    var(--bg);
+  opacity: 1;
+  transition: opacity 400ms ease;
+}
+
+.splash.fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 36px;
+}
+
+/* gentle logo pulse — transform only, cheap on TV GPUs */
+.splash .logo-mark {
+  animation: splash-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes splash-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.05); opacity: 0.85; }
+}
+
+.splash-bar {
+  width: 240px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.splash-bar-fill {
+  height: 100%;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: splash-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes splash-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
+.splash-hint {
+  font-size: 14px;
+  color: rgba(159, 176, 194, 0.6);
+}
+
+/* ================================================
+   Settings
+   ================================================ */
+
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 0 16px;
+}
+
+.settings-hint {
+  font-size: 15px;
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: var(--radius-md);
+  text-align: left;
+}
+
+.settings-option .so-name {
+  font-size: 19px;
+  font-weight: 700;
+  flex: 1;
+}
+
+.settings-option .so-type {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.settings-option .so-badge {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  color: var(--muted);
+}
+
+.settings-option .so-badge.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}

@@ -1,0 +1,128 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import {
+  buildServiceEmbedUrl,
+  getActiveService,
+  loadServiceConfig,
+  saveServiceConfig,
+  setActiveService,
+  __resetConfigForTests,
+  DEFAULT_SERVICES,
+  type PlayService,
+} from "../lib/services";
+
+const keepfast: PlayService = DEFAULT_SERVICES[0]!;
+const vidfast: PlayService = DEFAULT_SERVICES[1]!;
+
+describe("service embed URL builders", () => {
+  it("keepfast movie with tmdb", () => {
+    expect(buildServiceEmbedUrl(keepfast, { kind: "movie", tmdbId: 603 })).toBe(
+      "https://keepfast.st/embed/movie/603"
+    );
+  });
+
+  it("keepfast movie with imdb fallback", () => {
+    expect(buildServiceEmbedUrl(keepfast, { kind: "movie", imdbId: "tt0133093" })).toBe(
+      "https://keepfast.st/embed/movie?imdb=tt0133093"
+    );
+  });
+
+  it("keepfast episode with tmdb", () => {
+    expect(buildServiceEmbedUrl(keepfast, { kind: "series", tmdbId: 1396, season: 1, episode: 3 })).toBe(
+      "https://keepfast.st/embed/tv/1396/1/3"
+    );
+  });
+
+  it("keepfast episode with imdb fallback", () => {
+    const url = new URL(buildServiceEmbedUrl(keepfast, { kind: "series", imdbId: "tt0903747", season: 2, episode: 5 }));
+    expect(url.pathname.endsWith("/tv")).toBe(true);
+    expect(url.searchParams.get("imdb")).toBe("tt0903747");
+    expect(url.searchParams.get("season")).toBe("2");
+    expect(url.searchParams.get("episode")).toBe("5");
+  });
+
+  it("vidfast movie uses imdb or tmdb id with autoPlay", () => {
+    const url = new URL(buildServiceEmbedUrl(vidfast, { kind: "movie", tmdbId: 533535 }, { color: "83dfca" }));
+    expect(url.origin).toBe("https://vidfast.vc");
+    expect(url.pathname).toBe("/movie/533535");
+    expect(url.searchParams.get("autoPlay")).toBe("true");
+    expect(url.searchParams.get("theme")).toBe("83dfca");
+  });
+
+  it("vidfast episode includes season/episode and next-episode flags", () => {
+    const url = new URL(buildServiceEmbedUrl(vidfast, { kind: "series", imdbId: "tt4052886", season: 1, episode: 5 }));
+    expect(url.pathname).toBe("/tv/tt4052886/1/5");
+    expect(url.searchParams.get("nextButton")).toBe("true");
+    expect(url.searchParams.get("autoNext")).toBe("true");
+  });
+
+  it("vidfast resume time maps to startAt", () => {
+    const url = new URL(buildServiceEmbedUrl(vidfast, { kind: "movie", tmdbId: 603 }, { t: 90 }));
+    expect(url.searchParams.get("startAt")).toBe("90");
+  });
+
+  it("keepfast resume time maps to t", () => {
+    const url = new URL(buildServiceEmbedUrl(keepfast, { kind: "movie", tmdbId: 603 }, { t: 90 }));
+    expect(url.searchParams.get("t")).toBe("90");
+  });
+
+  it("throws when no id is available", () => {
+    expect(() => buildServiceEmbedUrl(keepfast, { kind: "movie" })).toThrow();
+    expect(() => buildServiceEmbedUrl(vidfast, { kind: "series", season: 1, episode: 1 })).toThrow();
+  });
+
+  it("vidfast tv without season/episode throws", () => {
+    expect(() => buildServiceEmbedUrl(vidfast, { kind: "series", tmdbId: 1396 })).toThrow(/season/);
+  });
+});
+
+describe("active service resolution", () => {
+  it("returns the configured active service", () => {
+    const cfg = { activeService: "vidfast", services: [keepfast, vidfast] };
+    expect(getActiveService(cfg).id).toBe("vidfast");
+  });
+
+  it("falls back to the first service when active is missing", () => {
+    const cfg = { activeService: "nope", services: [keepfast, vidfast] };
+    expect(getActiveService(cfg).id).toBe("keepfast");
+  });
+});
+
+describe("local settings persistence", () => {
+  beforeEach(() => {
+    __resetConfigForTests();
+    localStorage.clear();
+  });
+
+  it("returns built-in defaults when nothing is stored", () => {
+    const cfg = loadServiceConfig();
+    expect(cfg.services.length).toBeGreaterThanOrEqual(2);
+    expect(cfg.services.some((s) => s.id === "keepfast")).toBe(true);
+  });
+
+  it("persists and reloads the active service across loads", () => {
+    saveServiceConfig({ activeService: "vidfast", services: [keepfast, vidfast] });
+    __resetConfigForTests(); // simulate a fresh app launch
+    const cfg = loadServiceConfig();
+    expect(cfg.activeService).toBe("vidfast");
+    expect(getActiveService(cfg).id).toBe("vidfast");
+  });
+
+  it("setActiveService switches and persists", () => {
+    saveServiceConfig({ activeService: "keepfast", services: [keepfast, vidfast] });
+    setActiveService("vidfast");
+    __resetConfigForTests();
+    expect(loadServiceConfig().activeService).toBe("vidfast");
+  });
+
+  it("setActiveService ignores unknown ids", () => {
+    saveServiceConfig({ activeService: "keepfast", services: [keepfast, vidfast] });
+    setActiveService("nope");
+    expect(loadServiceConfig().activeService).toBe("keepfast");
+  });
+
+  it("survives malformed stored config", () => {
+    localStorage.setItem("singtv:service-config", "{bad json");
+    const cfg = loadServiceConfig();
+    expect(cfg.services.length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+vega/assets/
+vega/build/
+vega/node_modules/
+.idea/
+*.iml
+.env
+.env.*
+tsconfig.tsbuildinfo/

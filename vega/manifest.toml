@@ -1,0 +1,23 @@
+schema-version = "1"
+
+[package]
+id = "com.singtv.app"
+title = "Sing TV"
+icon = "@image/singtv_icon"
+version-name = "0.2.0"
+
+[components]
+[[components.interactive]]
+id = "com.singtv.app.main"
+categories = ["com.amazon.category.main"]
+launch-type = "singleton"
+
+[[needs.module]]
+id = "/com.amazon.kepler.webview.module@IWebView"
+
+[wants]
+[[wants.service]]
+id = "com.amazon.inputmethod.service"
+
+[[wants.privilege]]
+id = "com.amazon.kepler.security.privilege.network"

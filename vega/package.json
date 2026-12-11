@@ -1,0 +1,14 @@
+{
+  "name": "singtv-vega",
+  "version": "0.2.0",
+  "private": true,
+  "scripts": {
+    "build:vega": "npx react-native build-vega"
+  },
+  "dependencies": {
+    "@amazon-devices/webview": "^4.0.2",
+    "@amazon-devices/react-native-kepler": "^2.0.0",
+    "react": "^19.0.0",
+    "react-native": "^0.83.0"
+  }
+}

@@ -1,0 +1,62 @@
+name: Sing TV checks and Vega vpkg
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  frontend:
+    name: Frontend checks and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  vpkg:
+    name: Vega .vpkg (demo/no-key build)
+    needs: frontend
+    # NOTE: `react-native build-vega` requires the Vega SDK toolchain
+    # (installed via https://sdk-installer.vega.labcollab.net/get_vvm.sh),
+    # which Amazon makes available for macOS and Linux hosts. If that
+    # installer is reachable from GitHub runners, this job builds the vpkg;
+    # otherwise it fails loudly instead of pretending. Verify access before
+    # relying on it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Build web frontend (no key — demo-free)
+        env:
+          VITE_OMDB_API_KEY: ""
+        run: npm run build
+      - name: Stage vega assets
+        run: node scripts/package-vega.mjs
+      - name: Install Vega SDK
+        run: |
+          curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh | bash
+          source ~/vega/env
+          vega --version
+      - name: Install vega shell deps
+        run: cd vega && npm install
+      - name: Build .vpkg
+        run: |
+          source ~/vega/env
+          cd vega && npx react-native build-vega
+      - name: Upload .vpkg
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sing-TV-vpkg
+          path: vega/build/**/singtv_*.vpkg
+          if-no-files-found: error
