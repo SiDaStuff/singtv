@@ -58,9 +58,9 @@ jobs:
           source ~/vega/env
           vega --version
       - name: Install vega shell deps
-        # Kepler's peer range only declares react 18.2.0; pin react and use
-        # legacy-peer-deps so webview's `peer react@"*"` resolves cleanly.
-        run: cd vega && npm install --legacy-peer-deps
+        # vega/.npmrc sets legacy-peer-deps (Kepler wants react 18.2.0,
+        # react-native 0.83 wants ^19 — irreconcilable; react 18.2.0 wins).
+        run: cd vega && npm install
       - name: Build .vpkg
         run: |
           source ~/vega/env
