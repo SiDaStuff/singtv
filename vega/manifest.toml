@@ -1,9 +1,9 @@
-schema-version = "1"
+schema-version = 1
 
 [package]
 id = "com.singtv.app"
 title = "Sing TV"
-icon = "@image/singtv_icon"
+icon = "@image/singtv_icon.png"
 version-name = "0.2.0"
 
 [components]
