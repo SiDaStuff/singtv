@@ -69,7 +69,7 @@ npm run vega:run            # install + launch (x86_64 vpkg; use aarch64 vpkg on
 - **An API key is required for search.** Without one, Home shows branding, Settings and Search with an empty-state hint; the Search screen explains how to configure the key.
 - Search submits explicitly (Enter; never per keystroke) over HTTPS with `s` + `page`; details use `i` + `plot=full`; Load more pages results.
 - Press **down/up inside the search field** to leave it and navigate results/Back. Escape dismisses the keyboard, then goes back.
-- Set the key at build time via gitignored `.env`: `VITE_OMDB_API_KEY=...`. **A build-time key is extractable** from the JS bundle inside the `.vpkg` — treat it as public; production would use a backend proxy. CI builds ship with no key.
+- Set the key at build time via gitignored `.env`: `VITE_OMDB_API_KEY=...`, or via the `OMDB_API_KEY` repository secret for GitHub Actions builds (see CI below). **A build-time key is extractable** from the JS bundle inside the `.vpkg` — treat it as public; production would use a backend proxy.
 - Errors, HTTP failures, malformed JSON, `N/A` fields, and missing/insecure posters have fallbacks covered by tests. OMDb CORS was verified (`Access-Control-Allow-Origin: *`); the Vega WebView is Chromium and makes the same direct requests.
 
 ## Playback (keepfast.st embeds)
@@ -126,4 +126,8 @@ Manual verification required on a physical Fire TV Stick 4K Select (OS 2.0) — 
 
 ## CI
 
-`.github/workflows/vega.yml` runs frontend build + tests on every push/PR, then attempts the `.vpkg` build on `ubuntu-latest` after installing the Vega SDK, uploading **Sing-TV-vpkg**. Builds ship no OMDb key. If the SDK installer is unreachable from runners, the job fails visibly rather than publishing a half-built artifact.
+`.github/workflows/vega.yml` runs frontend build + tests on every push/PR, then builds the `.vpkg` on `ubuntu-latest` after installing the Vega SDK (run with `NONINTERACTIVE=true` and piped default answers so the installer doesn't hang on prompts in CI), uploading **Sing-TV-vpkg**.
+
+**OMDb key in CI:** add a repository secret named `OMDB_API_KEY` (GitHub repo → Settings → Secrets and variables → Actions → New repository secret) with your key from [omdbapi.com/apikey.aspx](https://www.omdbapi.com/apikey.aspx). The workflow passes it to both builds as `VITE_OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}`, so pushed builds have working search. On fork pull requests secrets are unavailable and the build falls back to an empty key (search returns nothing, app still runs). As with any build-time key, it is extractable from the shipped bundle — treat it as public; a production app would proxy through a backend.
+
+Commits are not pushed by this project's automation — push `main` yourself to trigger a run.

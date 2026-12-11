@@ -17,18 +17,20 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      # OMDb key comes from the repository secret OMDB_API_KEY.
+      # On fork pull requests the secret is unavailable and the build
+      # falls back to an empty key (search just returns nothing).
       - run: npm run build
+        env:
+          VITE_OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
       - run: npm test
 
   vpkg:
-    name: Vega .vpkg (demo/no-key build)
+    name: Vega .vpkg
     needs: frontend
     # NOTE: `react-native build-vega` requires the Vega SDK toolchain
     # (installed via https://sdk-installer.vega.labcollab.net/get_vvm.sh),
-    # which Amazon makes available for macOS and Linux hosts. If that
-    # installer is reachable from GitHub runners, this job builds the vpkg;
-    # otherwise it fails loudly instead of pretending. Verify access before
-    # relying on it.
+    # which Amazon makes available for macOS and Linux hosts.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,15 +39,22 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Build web frontend (no key — demo-free)
+      - name: Build web frontend
         env:
-          VITE_OMDB_API_KEY: ""
+          VITE_OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
         run: npm run build
       - name: Stage vega assets
         run: node scripts/package-vega.mjs
+      # NONINTERACTIVE=true skips the installer's own prompts, but its final
+      # step (`vega sdk config setup`) still runs interactively and asks for
+      # the component installation directory. CI has no TTY, so we pipe an
+      # endless stream of empty lines (yes '') — every prompt then accepts
+      # its default instead of failing with "failed to read input: EOF".
       - name: Install Vega SDK
         run: |
-          curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh | bash
+          curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh -o get_vvm.sh
+          chmod +x get_vvm.sh
+          NONINTERACTIVE=true yes '' | bash get_vvm.sh
           source ~/vega/env
           vega --version
       - name: Install vega shell deps
