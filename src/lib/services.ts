@@ -184,7 +184,7 @@ export function buildServiceEmbedUrl(
 
 // -------------------------------------------------------------- player I/O
 
-export type PlayerCommand = "play" | "pause" | "seek" | "volume" | "mute";
+export type PlayerCommand = "play" | "pause" | "seek" | "volume" | "mute" | "getStatus";
 
 /** Send a command to the embed in the shape its provider expects. */
 export function sendPlayerCommand(
@@ -196,15 +196,22 @@ export function sendPlayerCommand(
   if (!frame?.contentWindow) return;
   if (service.type === "keepfast") {
     frame.contentWindow.postMessage({ type: "KF_CMD", cmd, value }, "*");
-  } else {
-    // vidfast: {command, time?|level?|muted?}. `play` may carry a resume
-    // time (documented watch-party shape) — pass it through when given.
-    const payload: Record<string, unknown> = { command: cmd };
-    if (cmd === "seek") payload.time = value;
-    else if (cmd === "volume") payload.level = value;
-    else if (cmd === "mute") payload.muted = value;
-    else if (cmd === "play" && typeof value === "number") payload.time = value;
-    frame.contentWindow.postMessage(payload, "*");
+    return;
+  }
+  // vidfast: {command, time?|level?|muted?}. `play` may carry a resume
+  // time (documented watch-party shape) — pass it through when given.
+  const payload: Record<string, unknown> = { command: cmd };
+  if (cmd === "seek") payload.time = value;
+  else if (cmd === "volume") payload.level = value;
+  else if (cmd === "mute") payload.muted = value;
+  else if (cmd === "play" && typeof value === "number") payload.time = value;
+  frame.contentWindow.postMessage(payload, "*");
+  // vidfast doesn't echo play/pause events back reliably — ask for a
+  // status snapshot so the overlay reflects the real player state.
+  if (cmd !== "getStatus") {
+    window.setTimeout(() => {
+      frame.contentWindow?.postMessage({ command: "getStatus" }, "*");
+    }, 150);
   }
 }
 

@@ -392,7 +392,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           playing: data.playing,
         });
         setPlayerState(next);
-        if (data.event === "timeupdate" || data.event === "ended") {
+        if (data.event === "timeupdate" || data.event === "ended" || data.event === "playerstatus") {
           persistProgress(next.currentTime, next.duration, data.event === "ended");
         }
         if (data.event === "play" || data.event === "pause" || data.event === "seeked" || data.event === "playerstatus") {
@@ -423,6 +423,16 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [service, progressId, item.type, item.title, season, episode]);
+
+  // vidfast may not push timeupdate events the way keepfast does — poll for
+  // a status snapshot every 2s so the scrubber and progress keep moving.
+  useEffect(() => {
+    if (!service || service.type !== "vidfast" || phase !== "playing") return;
+    const poll = window.setInterval(() => {
+      sendPlayerCommand(service, frameRef.current, "getStatus");
+    }, 2000);
+    return () => window.clearInterval(poll);
+  }, [service, phase]);
 
   // ---- overlay visibility
   const showOverlay = useCallback(() => {

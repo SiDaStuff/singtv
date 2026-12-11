@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TitleCard } from "./TitleCard";
 import { FocusButton } from "./FocusButton";
+import { OnScreenKeyboard } from "./OnScreenKeyboard";
 import { useFocusable } from "../hooks/useFocusable";
 import { useFocusRestore } from "../hooks/useFocusRestore";
+import { nav } from "../lib/spatialNav";
 import { searchTitles, hasApiKey } from "../lib/omdb";
 import type { Title, OmdbResponseError } from "../lib/models";
 
@@ -19,11 +21,12 @@ export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Tit
   const [state, setState] = useState<SearchState>({ phase: "idle" });
   const [inputValue, setInputValue] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const submitTimer = useRef<number | null>(null);
   // Declared before useFocusRestore so the element is registered with the
   // nav engine before the restore effect tries to focus it.
-  const searchInput = useFocusable({ id: "search-input", screen: "search" });
+  const searchInput = useFocusable({ id: "search-input", screen: "search", disabled: keyboardVisible });
   useFocusRestore("search", "search-input");
 
   const keyConfigured = hasApiKey();
@@ -111,6 +114,33 @@ export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Tit
       ? state.titles
       : [];
 
+  // When the on-screen keyboard is open, Back (Escape) hides it instead of
+  // leaving the screen; a second Back exits Search. Capture phase beats the
+  // global useDpad window listener.
+  useEffect(() => {
+    if (!keyboardVisible) return;
+    function onKeyDownCapture(event: KeyboardEvent): void {
+      if (event.key === "Escape" || event.keyCode === 27) {
+        event.preventDefault();
+        event.stopPropagation();
+        setKeyboardVisible(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDownCapture, true);
+    return () => window.removeEventListener("keydown", onKeyDownCapture, true);
+  }, [keyboardVisible]);
+
+  // When the keyboard hides, hand focus back to the text input.
+  useEffect(() => {
+    if (!keyboardVisible) nav.focus("search-input", { pushHistory: false });
+  }, [keyboardVisible]);
+
+  // When the keyboard is open, start on the first letter key — the text
+  // input is read-only then, so it must not take focus.
+  useEffect(() => {
+    if (keyboardVisible) nav.focus("kb-q", { pushHistory: false });
+  }, [keyboardVisible]);
+
   return (
     <div className="screen" aria-label="Search">
       <div className="top-bar">
@@ -125,7 +155,7 @@ export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Tit
         </FocusButton>
       </div>
 
-      <div className={`search-box glass${searchInput.focused ? " is-focused" : ""}`}>
+      <div className={`search-box glass${searchInput.focused && !keyboardVisible ? " is-focused" : ""}`}>
         <SearchIcon />
         <input
           id="search-input"
@@ -138,11 +168,37 @@ export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Tit
             if (e.key === "Enter") {
               e.preventDefault();
               submitSearch();
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setKeyboardVisible(true);
             }
           }}
+          readOnly={keyboardVisible}
           aria-label="Search query"
         />
       </div>
+
+      {keyboardVisible ? (
+        <OnScreenKeyboard
+          value={inputValue}
+          onChange={setInputValue}
+          onSubmit={submitSearch}
+          onExit={() => setKeyboardVisible(false)}
+          disabled={state.phase === "loading"}
+        />
+      ) : (
+        <div className="kb-closed">
+          <FocusButton
+            focusId="kb-open"
+            screen="search"
+            className="btn btn-pill"
+            onClick={() => setKeyboardVisible(true)}
+            ariaLabel="Show on-screen keyboard"
+          >
+            ⌨ Keyboard
+          </FocusButton>
+        </div>
+      )}
 
       {!keyConfigured && (
         <div className="status-block">
@@ -223,10 +279,10 @@ export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Tit
 
       <div className="hint-bar">
         <span>
-          <span className="key">Enter</span>Submit search
+          <span className="key">Enter</span>Type / Submit
         </span>
         <span>
-          <span className="key">Esc</span>Dismiss keyboard / Back
+          <span className="key">Esc</span>Back
         </span>
       </div>
     </div>

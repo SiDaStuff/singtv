@@ -136,6 +136,11 @@ function createNavEngine(): NavEngine {
       // Same-row/column grouping keeps horizontal moves inside a row.
       if (current.group && candidate.group === current.group) score -= SAME_GROUP_BONUS;
 
+      // Contained groups (e.g. the on-screen keyboard): when the focused
+      // element belongs to one, moves never escape it — an edge key stays
+      // put instead of flying to an unrelated control.
+      if (current.group === "keyboard" && candidate.group !== "keyboard") continue;
+
       if (score < bestScore) {
         bestScore = score;
         best = candidate;
