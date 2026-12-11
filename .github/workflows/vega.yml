@@ -58,17 +58,17 @@ jobs:
           source ~/vega/env
           vega --version
       - name: Install vega shell deps
-        # kepler ~4.0.0 + react 19.2.0 per Amazon's RN 0.83 migration table;
-        # @react-native-community/cli@20 + @amazon-devices/kepler-cli-platform
-        # (a kepler dep) register the `react-native build-vega` command.
         run: cd vega && npm install
       - name: Build .vpkg
+        # Direct `vega build` (not `react-native build-vega`): the RN wrapper
+        # crashes in the SDK's native step; `vega build` bundles Metro/Hermes
+        # itself and packaged successfully on the same project.
         run: |
           source ~/vega/env
-          cd vega && npx react-native build-vega
+          cd vega && vega build -t armv7 -b Release --build-version 0.2.0 --build-number 1
       - name: Upload .vpkg
         uses: actions/upload-artifact@v4
         with:
           name: Sing-TV-vpkg
-          path: vega/build/**/singtv_*.vpkg
+          path: vega/build/**/singtv-vega_*.vpkg
           if-no-files-found: error

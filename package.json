@@ -9,8 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "vega:build": "npm run build && node scripts/package-vega.mjs && cd vega && npx react-native build-vega",
-    "vega:run": "vega run-app build/x86_64-debug/singtv_x86_64.vpkg com.singtv.app -d VirtualDevice"
+    "vega:build": "npm run build && node scripts/package-vega.mjs && cd vega && vega build -t armv7 -b Release --build-version 0.2.0 --build-number 1",
+    "vega:run": "vega run-app build/armv7-release/singtv-vega_armv7.vpkg com.singtv.app"
   },
   "dependencies": {
     "react": "^18.3.1",

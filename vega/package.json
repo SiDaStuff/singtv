@@ -6,7 +6,7 @@
     "projectType": "application"
   },
   "scripts": {
-    "build:vega": "npx react-native build-vega --build-version 0.2.0 --build-number 1"
+    "build:vega": "vega build -t armv7 -b Release --build-version 0.2.0 --build-number 1"
   },
   "dependencies": {
     "@amazon-devices/react-native-kepler": "~4.0.0",
