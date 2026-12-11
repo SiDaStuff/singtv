@@ -12,8 +12,11 @@ id = "com.singtv.app.main"
 categories = ["com.amazon.category.main"]
 launch-type = "singleton"
 
-[[needs.module]]
-id = "/com.amazon.kepler.webview.module@IWebView"
+# NOTE: no [[needs.module]] here — `vega build` auto-inserts the OS module
+# needs (e.g. /com.amazon.kepler.webview_4@IWebview_4) derived from the
+# @amazon-devices npm dependencies at build time. Hand-declaring a module
+# id that isn't a real system module makes the on-device install fail with
+# "Module dependency not found".
 
 [os.version]
 target = "2.0"
