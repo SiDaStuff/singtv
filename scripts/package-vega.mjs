@@ -7,7 +7,7 @@
  *
  * Usage: node scripts/package-vega.mjs   (run from the repo root)
  */
-import { cpSync, existsSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = process.cwd();
@@ -22,13 +22,16 @@ if (!existsSync(dist) || !existsSync(resolve(dist, "index.html"))) {
 rmSync(assets, { recursive: true, force: true });
 cpSync(dist, assets, { recursive: true });
 
-// The app icon must be inside the package; Vega templates keep it at the
-// project root, which build-vega picks up for the @image/ manifest reference.
-const icon = resolve(root, "vega", "singtv_icon.png");
-if (!existsSync(icon)) {
+// The app icon must live at vega/assets/image/<name>.png (Vega [package]
+// manifest spec: 512x512 PNG, referenced as @image/<name>.png).
+const iconSrc = resolve(root, "vega", "singtv_icon.png");
+const iconDir = resolve(assets, "image");
+if (!existsSync(iconSrc)) {
   console.error("vega/singtv_icon.png not found — referenced by manifest.toml.");
   process.exit(1);
 }
+mkdirSync(iconDir, { recursive: true });
+cpSync(iconSrc, resolve(iconDir, "singtv_icon.png"));
 
 const size = statSync(resolve(assets, "index.html")).size;
 console.log(`Copied web build to vega/assets (${size} bytes index.html).`);
