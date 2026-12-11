@@ -197,17 +197,36 @@ export function sendPlayerCommand(
   if (service.type === "keepfast") {
     frame.contentWindow.postMessage({ type: "KF_CMD", cmd, value }, "*");
   } else {
-    // vidfast: {command, time?|level?|muted?}
+    // vidfast: {command, time?|level?|muted?}. `play` may carry a resume
+    // time (documented watch-party shape) — pass it through when given.
     const payload: Record<string, unknown> = { command: cmd };
     if (cmd === "seek") payload.time = value;
     else if (cmd === "volume") payload.level = value;
     else if (cmd === "mute") payload.muted = value;
+    else if (cmd === "play" && typeof value === "number") payload.time = value;
     frame.contentWindow.postMessage(payload, "*");
   }
 }
 
+/**
+ * All documented vidfast embed origins. The iframe URL may be served from
+ * any of them (geo/domain rotation), so message filtering accepts each.
+ */
+export const VIDFAST_ORIGINS = [
+  "https://vidfast.pro",
+  "https://vidfast.in",
+  "https://vidfast.io",
+  "https://vidfast.me",
+  "https://vidfast.net",
+  "https://vidfast.pm",
+  "https://vidfast.xyz",
+  "https://vidfast.vc",
+  "https://vidfast.bz",
+];
+
 /** Origins allowed to post PLAYER_EVENT / MEDIA_DATA into the app. */
 export function playerOrigins(service: PlayService): string[] {
+  if (service.type === "vidfast") return VIDFAST_ORIGINS;
   try {
     const u = new URL(service.baseUrl);
     return [u.origin];

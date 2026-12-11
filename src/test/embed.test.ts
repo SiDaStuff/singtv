@@ -8,6 +8,10 @@ import {
   formatTime,
   kfCommand,
   SEEK_STEP_SECONDS,
+  advanceSeekStreak,
+  SEEK_STREAK_RESET,
+  type SeekStreak,
+  seekStepForStreak,
 } from "../lib/embed";
 
 describe("embed URL builder", () => {
@@ -118,6 +122,26 @@ describe("player messages", () => {
     expect(s.duration).toBe(100);
   });
 
+  it("applyPlayerEvent applies the vidfast playerstatus snapshot", () => {
+    const s0 = { playing: false, currentTime: 0, duration: 0 };
+    const s1 = applyPlayerEvent(s0, {
+      event: "playerstatus",
+      currentTime: 90,
+      duration: 1200,
+      playing: true,
+      muted: false,
+      volume: 0.5,
+    });
+    expect(s1.playing).toBe(true);
+    expect(s1.currentTime).toBe(90);
+    expect(s1.duration).toBe(1200);
+    const s2 = applyPlayerEvent(s1, { event: "playerstatus", currentTime: 95, duration: 1200, playing: false });
+    expect(s2.playing).toBe(false);
+    // without a playing flag, playing state is preserved
+    const s3 = applyPlayerEvent(s2, { event: "playerstatus", currentTime: 100, duration: 1200 });
+    expect(s3.playing).toBe(false);
+  });
+
   it("kfCommand shapes messages", () => {
     expect(kfCommand("play")).toEqual({ type: "KF_CMD", cmd: "play" });
     expect(kfCommand("seek", 42)).toEqual({ type: "KF_CMD", cmd: "seek", value: 42 });
@@ -139,6 +163,37 @@ describe("scrubber math", () => {
 
   it("handles unknown duration (no clamp forward)", () => {
     expect(clampSeek(100, 10, 0)).toBe(110);
+  });
+
+  it("accelerates the step while the seek streak grows", () => {
+    expect(seekStepForStreak(1)).toBe(10);
+    expect(seekStepForStreak(2)).toBe(10);
+    expect(seekStepForStreak(3)).toBe(30);
+    expect(seekStepForStreak(5)).toBe(30);
+    expect(seekStepForStreak(6)).toBe(60);
+    expect(seekStepForStreak(9)).toBe(60);
+    expect(seekStepForStreak(10)).toBe(300);
+    expect(seekStepForStreak(25)).toBe(300);
+  });
+
+  it("advances the streak for consecutive same-direction presses", () => {
+    let s: SeekStreak = { ...SEEK_STREAK_RESET };
+    s = advanceSeekStreak(s, 1, 1000);
+    s = advanceSeekStreak(s, 1, 1100);
+    s = advanceSeekStreak(s, 1, 1200);
+    expect(s).toEqual({ count: 3, direction: 1, lastAt: 1200 });
+  });
+
+  it("resets the streak on direction change or timeout", () => {
+    let s = advanceSeekStreak({ count: 0, direction: 0, lastAt: 0 }, -1, 1000);
+    s = advanceSeekStreak(s, -1, 1100);
+    expect(s.count).toBe(2);
+    // direction flips
+    s = advanceSeekStreak(s, 1, 1200);
+    expect(s.count).toBe(1);
+    // gap larger than the reset window
+    s = advanceSeekStreak(s, 1, 1200 + 1201);
+    expect(s.count).toBe(1);
   });
 
   it("formats times", () => {

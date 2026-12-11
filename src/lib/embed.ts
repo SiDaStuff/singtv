@@ -98,12 +98,17 @@ export type PlayerEventName =
   | "seeked"
   | "ended"
   | "timeupdate"
-  | "episodechange";
+  | "episodechange"
+  | "playerstatus";
 
 export interface PlayerEventData {
   event: PlayerEventName;
   currentTime: number;
   duration: number;
+  /** vidfast playerstatus payload: playback + audio state snapshot. */
+  playing?: boolean;
+  muted?: boolean;
+  volume?: number;
 }
 
 export interface PlayerState {
@@ -129,6 +134,12 @@ export function applyPlayerEvent(state: PlayerState, data: PlayerEventData): Pla
     case "ended":
       next.playing = false;
       next.currentTime = next.duration || state.currentTime;
+      break;
+    case "playerstatus":
+      // vidfast's getStatus response: full snapshot {currentTime, duration,
+      // playing, muted, volume}. The playing flag arrives in the payload
+      // itself, not as a separate event.
+      if (typeof data.playing === "boolean") next.playing = data.playing;
       break;
     case "seeked":
     case "timeupdate":
@@ -158,6 +169,44 @@ export function clampSeek(current: number, delta: number, duration: number): num
   if (target < 0) return 0;
   if (target > max) return max === Infinity ? Math.max(target, 0) : max;
   return target;
+}
+
+/**
+ * Hold-to-accelerate scrubbing: the more consecutive same-direction seek
+ * presses in a row (key-repeat while holding counts), the bigger each step.
+ * 1-2 presses: 10s · 3-5: 30s · 6-9: 60s · 10+: 5 min.
+ * Any pause (>1200ms between presses), direction change, or non-seek key
+ * resets the streak.
+ */
+export const SEEK_STREAK_RESET_MS = 1200;
+
+export type SeekStreak = { count: number; direction: -1 | 0 | 1; lastAt: number };
+
+export const SEEK_STREAK_RESET: SeekStreak = { count: 0, direction: 0, lastAt: 0 };
+
+const SEEK_STREAK_TIERS: Array<{ min: number; step: number }> = [
+  { min: 10, step: 300 },
+  { min: 6, step: 60 },
+  { min: 3, step: 30 },
+  { min: 1, step: SEEK_STEP_SECONDS },
+];
+
+export function seekStepForStreak(streak: number): number {
+  for (const tier of SEEK_STREAK_TIERS) {
+    if (streak >= tier.min) return tier.step;
+  }
+  return SEEK_STEP_SECONDS;
+}
+
+/** Advance the streak state for a seek press; returns the new state. */
+export function advanceSeekStreak(state: SeekStreak, direction: -1 | 1, now: number): SeekStreak {
+  const timedOut = now - state.lastAt > SEEK_STREAK_RESET_MS;
+  const continuing = direction === state.direction && !timedOut;
+  return {
+    count: continuing ? state.count + 1 : 1,
+    direction,
+    lastAt: now,
+  };
 }
 
 /** Format seconds as m:ss or h:mm:ss for the overlay. */

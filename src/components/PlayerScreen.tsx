@@ -15,9 +15,12 @@ import { nav } from "../lib/spatialNav";
 import { getSeasonEpisodes, type EpisodeInfo } from "../lib/omdb";
 import {
   applyPlayerEvent,
+  advanceSeekStreak,
   clampSeek,
   formatTime,
-  SEEK_STEP_SECONDS,
+  seekStepForStreak,
+  SEEK_STREAK_RESET,
+  type SeekStreak,
   type PlayerState,
 } from "../lib/embed";
 import {
@@ -284,7 +287,7 @@ function Scrubber({
     <button
       ref={ref as React.RefCallback<HTMLButtonElement>}
       className={`scrubber focusable${active ? " is-focused" : ""}`}
-      aria-label="Seek bar. Left seeks back 10 seconds, right seeks forward 10 seconds."
+      aria-label="Seek bar. Left and right seek; hold to accelerate from 10 seconds up to 5 minutes."
       onClick={() => {
         /* select on the scrubber toggles play/pause via host */
         window.dispatchEvent(new CustomEvent("singtv:scrubber-select"));
@@ -293,7 +296,7 @@ function Scrubber({
       <div className="scrubber-track">
         <div className="scrubber-fill" style={{ width: `${Math.min(100, progress * 100)}%` }} />
       </div>
-      {active && <div className="scrubber-hint">← -10s · +10s →</div>}
+      {active && <div className="scrubber-hint">← hold: 10s→5min · →</div>}
       {/* seek targets come through the host key handler */}
       <span data-onseek="seek" style={{ display: "none" }} />
     </button>
@@ -375,18 +378,24 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       const parsed = parseServicePlayerMessage(svc, event);
       if (!parsed) return;
       if (parsed.type === "PLAYER_EVENT") {
-        const data = parsed.data as { event?: string; currentTime?: number; duration?: number };
+        const data = parsed.data as {
+          event?: string;
+          currentTime?: number;
+          duration?: number;
+          playing?: boolean;
+        };
         if (!data || typeof data.event !== "string") return;
         const next = applyPlayerEvent(playerStateRef.current, {
           event: data.event as never,
           currentTime: data.currentTime ?? playerStateRef.current.currentTime,
           duration: data.duration ?? playerStateRef.current.duration,
+          playing: data.playing,
         });
         setPlayerState(next);
         if (data.event === "timeupdate" || data.event === "ended") {
           persistProgress(next.currentTime, next.duration, data.event === "ended");
         }
-        if (data.event === "play" || data.event === "pause" || data.event === "seeked") {
+        if (data.event === "play" || data.event === "pause" || data.event === "seeked" || data.event === "playerstatus") {
           // frame is alive and responding — switch from loading to playing
           setPhase((p) => (p === "loading" ? "playing" : p));
         }
@@ -447,6 +456,20 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     [sendCommand, showOverlay]
   );
 
+  // Hold-to-accelerate scrubbing: consecutive same-direction seek presses
+  // (key-repeat while holding counts) grow the step: 10s → 30s → 60s → 5 min.
+  const seekStreakRef = useRef<SeekStreak>({ ...SEEK_STREAK_RESET });
+  const seekHeld = useCallback(
+    (direction: -1 | 1) => {
+      const now = Date.now();
+      seekStreakRef.current = advanceSeekStreak(seekStreakRef.current, direction, now);
+      seek(seekStreakRef.current.direction * seekStepForStreak(seekStreakRef.current.count));
+    },
+    [seek]
+  );
+  const resetSeekStreak = useCallback(() => {
+    seekStreakRef.current = { ...SEEK_STREAK_RESET };
+  }, []);
   const togglePlay = useCallback(() => {
     const cmd = playerStateRef.current.playing ? "pause" : "play";
     sendCommand(cmd);
@@ -514,22 +537,20 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         return;
       }
 
-      // Scrubber-focused left/right seeks (key-repeat friendly)
+      // Scrubber-focused left/right seeks (hold to accelerate: 10s → 30s → 60s → 5 min)
       const focusedEl = nav.currentElement();
       const onScrubber = focusedEl?.classList.contains("scrubber") ?? false;
-      if (onScrubber && event.key === "ArrowLeft") {
-        seek(-SEEK_STEP_SECONDS);
-        return;
-      }
-      if (onScrubber && event.key === "ArrowRight") {
-        seek(SEEK_STEP_SECONDS);
+      if (onScrubber && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        seekHeld(event.key === "ArrowLeft" ? -1 : 1);
         return;
       }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        resetSeekStreak();
         nav.move(event.key === "ArrowLeft" ? "left" : "right");
         return;
       }
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        resetSeekStreak();
         nav.move(event.key === "ArrowUp" ? "up" : "down");
         return;
       }
@@ -544,7 +565,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     }
     window.addEventListener("keydown", onKeyDown, true); // capture: beat iframe-bound handlers
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [phase, overlayVisible, showOverlay, seek, togglePlay, exitPlayback, onExit]);
+  }, [phase, overlayVisible, showOverlay, seekHeld, resetSeekStreak, togglePlay, exitPlayback, onExit]);
 
   // ---- focus guard: the remote must never focus into the embed.
   // If anything outside our overlay buttons/scrubber takes focus (the iframe

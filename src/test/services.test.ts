@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   buildServiceEmbedUrl,
   getActiveService,
   loadServiceConfig,
   saveServiceConfig,
   setActiveService,
+  sendPlayerCommand,
+  playerOrigins,
+  VIDFAST_ORIGINS,
   __resetConfigForTests,
   DEFAULT_SERVICES,
   type PlayService,
@@ -84,6 +87,46 @@ describe("active service resolution", () => {
   it("falls back to the first service when active is missing", () => {
     const cfg = { activeService: "nope", services: [keepfast, vidfast] };
     expect(getActiveService(cfg).id).toBe("keepfast");
+  });
+});
+
+describe("vidfast player protocol", () => {
+  it("accepts messages from every documented vidfast origin", () => {
+    expect(VIDFAST_ORIGINS).toContain("https://vidfast.vc");
+    expect(VIDFAST_ORIGINS).toContain("https://vidfast.pro");
+    expect(VIDFAST_ORIGINS.length).toBe(9);
+    const origins = playerOrigins(vidfast);
+    for (const o of VIDFAST_ORIGINS) expect(origins).toContain(o);
+  });
+
+  it("keepfast still filters to its own origin only", () => {
+    expect(playerOrigins(keepfast)).toEqual(["https://keepfast.st"]);
+  });
+
+  it("sends vidfast command shapes (play/pause/seek/volume/mute)", () => {
+    const post = vi.fn();
+    const frame = { contentWindow: { postMessage: post } } as unknown as HTMLIFrameElement;
+    sendPlayerCommand(vidfast, frame, "play");
+    sendPlayerCommand(vidfast, frame, "play", 120); // watch-party resume
+    sendPlayerCommand(vidfast, frame, "pause");
+    sendPlayerCommand(vidfast, frame, "seek", 42);
+    sendPlayerCommand(vidfast, frame, "volume", 0.5);
+    sendPlayerCommand(vidfast, frame, "mute", true);
+    expect(post.mock.calls.map((c) => c[0])).toEqual([
+      { command: "play" },
+      { command: "play", time: 120 },
+      { command: "pause" },
+      { command: "seek", time: 42 },
+      { command: "volume", level: 0.5 },
+      { command: "mute", muted: true },
+    ]);
+  });
+
+  it("keeps sending keepfast KF_CMD shape", () => {
+    const post = vi.fn();
+    const frame = { contentWindow: { postMessage: post } } as unknown as HTMLIFrameElement;
+    sendPlayerCommand(keepfast, frame, "seek", 30);
+    expect(post).toHaveBeenCalledWith({ type: "KF_CMD", cmd: "seek", value: 30 }, "*");
   });
 });
 
