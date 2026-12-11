@@ -2,6 +2,9 @@
   "name": "singtv-vega",
   "version": "0.2.0",
   "private": true,
+  "kepler": {
+    "projectType": "application"
+  },
   "scripts": {
     "build:vega": "npx react-native build-vega"
   },
