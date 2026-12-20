@@ -63,7 +63,7 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
       <div className="screen" aria-label="Details">
         <div className="top-bar back-row">
           <FocusButton focusId="details-back" screen="details" onClick={onBack} ariaLabel="Back">
-            ← Back
+            Back
           </FocusButton>
         </div>
         <div className="status-block" role="status">
@@ -79,7 +79,7 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
       <div className="screen" aria-label="Details">
         <div className="top-bar back-row">
           <FocusButton focusId="details-back" screen="details" onClick={onBack} ariaLabel="Back">
-            ← Back
+            Back
           </FocusButton>
         </div>
         <div className="status-block">
@@ -100,7 +100,7 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
     <div className="screen" aria-label="Details">
       <div className="top-bar back-row">
         <FocusButton focusId="details-back" screen="details" onClick={onBack} ariaLabel="Back">
-          ← Back
+          Back
         </FocusButton>
         <div className="spacer" />
         {playable && (
@@ -111,7 +111,7 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
             onClick={() => onPlay(playTarget)}
             ariaLabel={`Play ${d.title}`}
           >
-            ▶ Play
+            Play
           </FocusButton>
         )}
       </div>
@@ -180,3 +180,4 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
     </div>
   );
 }
+

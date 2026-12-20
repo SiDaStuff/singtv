@@ -33,7 +33,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <Logo size={36} tagline="Settings" />
         <div className="spacer" />
         <FocusButton focusId="settings-back" screen="settings" onClick={onBack} ariaLabel="Back">
-          ← Back
+          Back
         </FocusButton>
       </div>
 
@@ -100,3 +100,4 @@ function ServiceOption({
     </FocusButton>
   );
 }
+

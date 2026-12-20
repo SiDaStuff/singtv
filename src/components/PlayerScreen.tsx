@@ -209,12 +209,12 @@ function Overlay({ state, visible, onTogglePlay, onBack }: OverlayProps) {
   return (
     <div className={`player-overlay${visible ? " visible" : ""}`} aria-hidden={!visible}>
       <div className="overlay-top">
-        <OverlayButton focusId="player-back" label="← Back" onClick={onBack} group="player" />
+        <OverlayButton focusId="player-back" label="Back" onClick={onBack} group="player" />
       </div>
       <div className="overlay-bottom">
         <OverlayButton
           focusId="player-playpause"
-          label={state.playing ? "❚❚ Pause" : "▶ Play"}
+        label={state.playing ? "Pause" : "Play"}
           onClick={onTogglePlay}
           group="player"
         />
@@ -227,7 +227,7 @@ function Overlay({ state, visible, onTogglePlay, onBack }: OverlayProps) {
         </div>
         <OverlayButton
           focusId="player-mute"
-          label="🔇 Mute"
+          label="Mute"
           onClick={() => {
             /* volume control via KF_CMD handled in host */
           }}
@@ -296,7 +296,7 @@ function Scrubber({
       <div className="scrubber-track">
         <div className="scrubber-fill" style={{ width: `${Math.min(100, progress * 100)}%` }} />
       </div>
-      {active && <div className="scrubber-hint">← hold: 10s→5min · →</div>}
+      {active && <div className="scrubber-hint">Hold left/right to seek</div>}
       {/* seek targets come through the host key handler */}
       <span data-onseek="seek" style={{ display: "none" }} />
     </button>
@@ -627,7 +627,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
             <h2 className="display-lg">Episodes unavailable</h2>
             <p className="body-lg muted">This show has no IMDb identifier, so episodes cannot be listed.</p>
             <button className="btn focusable is-focused" onClick={onExit}>
-              ← Back
+              Back
             </button>
           </div>
         </div>
@@ -666,7 +666,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           <h2 className="display-lg">Playback unavailable</h2>
           <p className="body-lg muted">This title has no playable id.</p>
           <button className="btn focusable is-focused" onClick={onExit}>
-            ← Back
+            Back
           </button>
         </div>
       )}
@@ -683,7 +683,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
             <h2 className="display-lg">Player failed to load</h2>
             <p className="body-lg muted">The embed could not be loaded. Check the network and try again.</p>
             <button className="btn focusable is-focused" onClick={onExit}>
-              ← Back
+              Back
             </button>
           </div>
         </div>
@@ -701,3 +701,4 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     </div>
   );
 }
+

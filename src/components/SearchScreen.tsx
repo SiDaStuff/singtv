@@ -15,7 +15,7 @@ type SearchState =
   | { phase: "empty"; query: string }
   | { phase: "error"; query: string; message: string };
 
-const SearchIcon = () => <span aria-hidden>⌕</span>;
+const SearchIcon = () => <span aria-hidden className="search-icon">Search</span>;
 
 export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Title) => void; onBack: () => void }) {
   const [state, setState] = useState<SearchState>({ phase: "idle" });
@@ -151,7 +151,7 @@ export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Tit
         </div>
         <div className="spacer" />
         <FocusButton focusId="search-back" screen="search" onClick={onBack} ariaLabel="Back to home">
-          ← Back
+          Back
         </FocusButton>
       </div>
 
@@ -288,3 +288,4 @@ export function SearchScreen({ onSelectTitle, onBack }: { onSelectTitle: (t: Tit
     </div>
   );
 }
+

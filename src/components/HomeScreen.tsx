@@ -9,6 +9,7 @@ import { continueWatching, continueLabel, type ProgressRecord } from "../lib/pro
 interface HomeScreenProps {
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  onOpenSports: () => void;
   /** Resumes playback for a progress record. */
   onResume: (record: ProgressRecord) => void;
 }
@@ -46,7 +47,7 @@ function ContinueCard({
   );
 }
 
-export function HomeScreen({ onOpenSearch, onOpenSettings, onResume }: HomeScreenProps) {
+export function HomeScreen({ onOpenSearch, onOpenSettings, onOpenSports, onResume }: HomeScreenProps) {
   useFocusRestore("home", "home-search");
 
   const cw = continueWatching();
@@ -56,7 +57,16 @@ export function HomeScreen({ onOpenSearch, onOpenSettings, onResume }: HomeScree
       <div className="top-bar">
         <Logo size={40} tagline="Discovery" />
         <div className="spacer" />
-        {!hasApiKey() && <span className="demo-banner">◈ No API key configured</span>}
+        {!hasApiKey() && <span className="demo-banner">Demo mode</span>}
+        <FocusButton
+          focusId="home-sports"
+          screen="home"
+          className="btn btn-pill"
+          onClick={onOpenSports}
+          ariaLabel="Live sports"
+        >
+          Sports
+        </FocusButton>
         <FocusButton
           focusId="home-settings"
           screen="home"
@@ -64,7 +74,7 @@ export function HomeScreen({ onOpenSearch, onOpenSettings, onResume }: HomeScree
           onClick={onOpenSettings}
           ariaLabel="Settings"
         >
-          ⚙ Settings
+          Settings
         </FocusButton>
         <FocusButton
           focusId="home-search"
@@ -73,7 +83,7 @@ export function HomeScreen({ onOpenSearch, onOpenSettings, onResume }: HomeScree
           onClick={onOpenSearch}
           ariaLabel="Search titles"
         >
-          ⌕ Search
+          Search
         </FocusButton>
       </div>
 

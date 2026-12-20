@@ -20,7 +20,7 @@ export function PosterImage({
   if (!src || failed) {
     return (
       <div className={`img-fallback ${className}`} role="img" aria-label={alt}>
-        <span className="if-mark">◈</span>
+        <span className="if-mark" aria-hidden />
         <span className="if-title">{alt}</span>
       </div>
     );

@@ -4,16 +4,15 @@ import { SearchScreen } from "./components/SearchScreen";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { DetailsScreen } from "./components/DetailsScreen";
 import { PlayerScreen, type PlayTarget } from "./components/PlayerScreen";
-import { SplashScreen } from "./components/SplashScreen";
+import { SportsScreen } from "./components/SportsScreen";
 import { useDpad } from "./hooks/useDpad";
 import { nav } from "./lib/spatialNav";
 import { loadServiceConfig } from "./lib/services";
 import type { Title } from "./lib/models";
 
-type Screen = "home" | "search" | "settings" | "details" | "play";
+type Screen = "home" | "search" | "settings" | "details" | "play" | "sports";
 
 export default function App() {
-  const [booting, setBooting] = useState(true);
   const [screen, setScreen] = useState<Screen>("home");
   const [selected, setSelected] = useState<Title | null>(null);
   const [detailsOrigin, setDetailsOrigin] = useState<Screen>("home");
@@ -44,6 +43,10 @@ export default function App() {
     nav.resetHistory();
     setScreen("settings");
   }, []);
+  const openSports = useCallback(() => {
+    nav.resetHistory();
+    setScreen("sports");
+  }, []);
   const backFromSettings = useCallback(() => setScreen("home"), []);
 
   const backToHome = useCallback(() => setScreen("home"), []);
@@ -69,17 +72,17 @@ export default function App() {
     enabled: screen !== "play",
     onBack: () => {
       if (screen === "details") backFromDetails();
-      else if (screen === "search" || screen === "settings") backToHome();
+      else if (screen === "search" || screen === "settings" || screen === "sports") backToHome();
     },
   });
 
   return (
     <div className="app-shell">
-      {booting && <SplashScreen onDone={() => setBooting(false)} />}
-      {!booting && screen === "home" && (
+      {screen === "home" && (
         <HomeScreen
           onOpenSearch={openSearch}
           onOpenSettings={openSettings}
+          onOpenSports={openSports}
           onResume={(rec) => {
             // Progress ids look like "{itemId}" or "{itemId}:s{N}e{N}" for episodes.
             const baseId = rec.id.includes(":s") ? rec.id.split(":s")[0]! : rec.id;
@@ -104,6 +107,7 @@ export default function App() {
       )}
       {screen === "search" && <SearchScreen key={searchNonce} onSelectTitle={openDetails} onBack={backToHome} />}
       {screen === "settings" && <SettingsScreen onBack={backFromSettings} />}
+      {screen === "sports" && <SportsScreen onBack={backToHome} />}
       {screen === "details" && selected && (
         <DetailsScreen title={selected} onBack={backFromDetails} onPlay={openPlayer} />
       )}
