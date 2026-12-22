@@ -179,7 +179,8 @@ describe("VidFast controls", () => {
   }
   function lastRequest(command: string): { command: string; requestId: string; time?: number; muted?: boolean } {
     const requests = post.mock.calls.map(([payload]) => payload as { command: string; requestId: string; time?: number; muted?: boolean });
-    return requests.filter((p) => p.command === command).at(-1)!;
+    const matching = requests.filter((p) => p.command === command);
+    return matching[matching.length - 1]!;
   }
 
   beforeEach(async () => {
