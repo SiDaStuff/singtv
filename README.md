@@ -77,9 +77,10 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 
 ### Search
 - Explicit submit only (Enter; never per keystroke), paginated **Load more** with inline error surfacing and retry.
-- **Type** (All / Movies / Series) and **Year** (recent years) filter pills, applied immediately to the active query.
+- Three filters: All / Movies / TV shows.
 - **Recent searches** persisted locally (capped, deduped, clearable).
-- D-pad QWERTY **on-screen keyboard** with a one-shot Shift key, plus a **System keyboard** button on Android that opens the Fire TV soft keyboard for the focused input.
+- Compact six-column alphabetical keyboard beside results; Fire TV does not open a second system keyboard. Physical keyboards also work.
+- Search dismisses the keyboard and focuses the first result; Edit search preserves the query.
 - Back hides the keyboard first, then leaves Search. Search stays mounted behind Details so results/focus survive Back.
 
 ### Playback
@@ -88,6 +89,7 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 - Commands use `postMessage` with the **player's exact origin** (never `"*"`); incoming player messages must come from a known non-empty origin.
 - Prefs from Settings flow into the embed: subtitle language and autoplay-next (`autonext` handled by the app; when off, an overlay offers Next Episode at the end).
 - Robust states: 15 s load timeout with Retry/Back, missing-id and unavailable states with focus restored, error actions reachable by remote.
+- Native iframe network/TLS failures show the failed host and offer another player. Failed ads/images do not interrupt playback. TLS certificates remain validated.
 - Progress writes are throttled (8 s trailing) and flushed on pause/seek/exit/ended/unmount; finished items are marked `completed` and hidden from Continue Watching.
 - Hardware media keys: Play/Pause toggles playback, Next advances episodes.
 - **Continue Watching** on Home shows poster cards with progress bars and a focusable remove button; selecting one resumes directly. Per-episode keys `{itemId}:s{N}e{N}` keep each episode's position.
@@ -112,13 +114,27 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 ## Verification
 
 **Verified in repo (TypeScript + Vitest + lint + builds):**
-- `npx tsc -b` clean, `npm run lint` clean, `npm test` passing (12 test files, 123 tests).
+- `npx tsc -b`, `npm run lint` and `npm test`; regression coverage includes remote search submission/focus and native connection errors.
 - `npm run build` and the Fire TV debug APK build (`gradlew assembleDebug`) succeed locally. APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 - Browser checks cover navigation, search states, details/player logic, and pure helpers for embeds, progress, prefs, recents, keys and origin security.
 
 **Pending — requires a physical Fire TV / ADB device:**
-- On-device verification is blocked here (no `adb` device attached): remote key mapping, system soft keyboard behavior, keepfast/vidfast autoplay and postMessage inside the Android WebView, HTML5 fullscreen custom-view Back handling, streaming/CDN reachability from the device network, and 10-foot UI legibility.
-- Integration/device checklist: D-pad navigation across all screens; Enter activation; Back chain Player → Details → Home and Sports player → Sports; system keyboard search submit; overlay reveal/hide/seek/mute; Next Episode and episodechange auto-advance; subtitle + autoplay prefs; Continue Watching remove/clear and resume; Clear Continue Watching in Settings; Reload app; network loss/recovery; hardware Play/Pause and Next keys.
+- Further device verification requires an attached Fire TV: compact keyboard/navigation, keepfast/vidfast autoplay and postMessage inside the Android WebView, HTML5 fullscreen custom-view Back handling, streaming/CDN reachability from the device network, and 10-foot UI legibility.
+- Integration/device checklist: D-pad navigation across all screens; Select activation; Back chain Player → Details → Home and Sports player → Sports; Search dismisses keyboard and focuses results; overlay reveal/hide/seek/mute; Next Episode and episodechange auto-advance; subtitle + autoplay prefs; Continue Watching remove/clear and resume; Clear Continue Watching in Settings; Reload app; network loss/recovery; hardware Play/Pause and Next keys.
+
+### Diagnose a movie connection failure
+
+Try Settings → Player → the other player. An SSL error alone does not establish that an ISP is blocking a host. Compare the same movie on the Fire TV using a phone hotspot. Check the device clock and system updates as well.
+
+After installing a build with native connection diagnostics, reproduce the error and run on Ubuntu:
+
+```bash
+adb logcat -d -s SingTV.Network:W '*:S'
+```
+
+This logs failed hosts/error codes; failures from ads are logged too, but only a failure of the current iframe document raises the app's player error screen. Nested player/CDN failures may need WebView inspection. Debug APKs enable remote WebView inspection.
+
+A VPN is separate device/router software, not an iframe option. WARP compatibility must be checked for the exact device/OS before installing it; a VPN cannot repair a provider's broken TLS configuration.
 
 ## CI
 

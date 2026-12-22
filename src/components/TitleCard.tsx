@@ -70,18 +70,14 @@ export function TitleCard({ title, focusId, screen, group, onSelect }: TitleCard
     >
       <div className="poster">
         <PosterImage src={title.posterUrl} alt={title.title} className="poster-img" />
-        <div className="card-scrim" />
-        <div className="card-overlay">
+      </div>
+        <div className="card-caption">
           <div className="t">{title.title}</div>
           <div className="s">
-            <span className={`type-badge ${title.type === "series" ? "series" : ""}`}>
-              {title.type === "series" ? "TV" : "Movie"}
-            </span>
             {title.year && <span>{title.year}</span>}
-            {title.rating && <span className="brand-accent">★ {title.rating}</span>}
+            <span>{title.type === "series" ? "TV show" : "Movie"}</span>
           </div>
         </div>
-      </div>
     </button>
   );
 }

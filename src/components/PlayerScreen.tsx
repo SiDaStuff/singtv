@@ -31,6 +31,7 @@ import {
 import {
   loadServiceConfig,
   getActiveService,
+  setActiveService,
   buildServiceEmbedUrl,
   sendPlayerCommand,
   parseServicePlayerMessage,
@@ -44,6 +45,7 @@ import {
 } from "../lib/progress";
 import { loadPrefs } from "../lib/prefs";
 import { isActivateKey, isBackKey, isTextField } from "../lib/keys";
+import { frameConnectionError, type ConnectionError } from "../lib/connectionErrors";
 import type { TitleDetails } from "../lib/models";
 
 const OVERLAY_TIMEOUT_MS = 3500;
@@ -322,6 +324,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const [playerState, setPlayerState] = useState<PlayerState>({ playing: false, currentTime: 0, duration: 0 });
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [connectionError, setConnectionError] = useState<ConnectionError | null>(null);
   // Resume position for the current episode (per-episode progress key).
   const [resumeSeconds, setResumeSeconds] = useState<number>(() => {
     const key = progressKey(item.id, target.season, target.episode);
@@ -351,7 +354,8 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const tmdbId = item.tmdbId ?? null;
 
   // The active play service (loaded at app launch, persisted in localStorage).
-  const [service] = useState<PlayService | null>(() => getActiveService(loadServiceConfig()));
+  const [service, setService] = useState<PlayService | null>(() => getActiveService(loadServiceConfig()));
+  const alternativeService = loadServiceConfig().services.find((candidate) => candidate.id !== service?.id);
 
   const embedUrl = useMemo(() => {
     if (phase === "picker" || !service) return null;
@@ -361,7 +365,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         { kind: kind === "tv" ? "series" : "movie", tmdbId: tmdbId ?? undefined, imdbId: item.imdbId, season, episode },
         {
           autoplay: true,
-          color: "83dfca",
+          color: "0a84ff",
           t: resumeSeconds || undefined,
           sub: prefs.subtitle || undefined,
           autonext: kind === "tv" ? prefs.autoplayNext : undefined,
@@ -371,6 +375,21 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       return null;
     }
   }, [phase, service, kind, tmdbId, item.imdbId, season, episode, resumeSeconds, prefs.subtitle, prefs.autoplayNext]);
+
+  // The native shell can report TLS/network failures inside a cross-origin
+  // iframe. Ignore failed ads, images and stale requests from a prior player.
+  useEffect(() => {
+    setConnectionError(null);
+    if (!embedUrl) return;
+    function onResourceError(event: Event) {
+      const error = frameConnectionError((event as CustomEvent<unknown>).detail, embedUrl!);
+      if (!error) return;
+      setConnectionError(error);
+      setPhase("error");
+    }
+    window.addEventListener("singtv:resourceerror", onResourceError);
+    return () => window.removeEventListener("singtv:resourceerror", onResourceError);
+  }, [embedUrl, retryNonce]);
 
   // ---- progress tracker (PLAYER_EVENT fallback + MEDIA_DATA), per-episode keyed
   const progressId = progressKey(item.id, season, episode);
@@ -673,6 +692,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   }, [flushPending, onExit]);
 
   const retryPlayback = useCallback(() => {
+    setConnectionError(null);
     flushPending();
     pendingRef.current = null;
     setPlayerState((st) => ({ playing: false, currentTime: 0, duration: 0, muted: st.muted }));
@@ -867,8 +887,9 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       {phase === "error" && (
         <div className="player-loading">
           <div className="status-block glass" style={{ padding: 32 }}>
-            <h2 className="display-lg">Player failed to load</h2>
-            <p className="body-lg muted">The embed could not be loaded. Check the network and try again.</p>
+            <h2 className="display-lg">{connectionError?.heading ?? "Player failed to load"}</h2>
+            <p className="body-lg muted">{connectionError?.message ?? "Try again or choose another player."}</p>
+            {connectionError && <p className="body-sm muted connection-detail">{connectionError.detail}</p>}
             <div className="error-actions">
               <FocusButton
                 focusId="player-retry"
@@ -878,6 +899,13 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
               >
                 Retry
               </FocusButton>
+              {alternativeService && (
+                <FocusButton focusId="player-switch" screen="player" onClick={() => {
+                  setActiveService(alternativeService.id);
+                  setService(alternativeService);
+                  retryPlayback();
+                }}>Try {alternativeService.name}</FocusButton>
+              )}
               <FocusButton focusId="player-error-back" screen="player" onClick={exitPlayback}>
                 Back
               </FocusButton>

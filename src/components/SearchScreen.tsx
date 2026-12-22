@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { TitleCard } from "./TitleCard";
 import { FocusButton } from "./FocusButton";
 import { OnScreenKeyboard } from "./OnScreenKeyboard";
-import { useFocusable } from "../hooks/useFocusable";
 import { useFocusRestore } from "../hooks/useFocusRestore";
 import { nav } from "../lib/spatialNav";
 import { searchTitles, hasApiKey, type SearchFilters } from "../lib/omdb";
@@ -18,421 +17,221 @@ type SearchState =
   | { phase: "empty"; query: string }
   | { phase: "error"; query: string; message: string };
 
-const SearchIcon = () => <span aria-hidden className="search-icon">Search</span>;
+function friendlyError(err: OmdbResponseError): string {
+  if (err.kind === "network") return "Could not reach search. Check your connection and try again.";
+  if (err.kind === "api") return err.message || "Search is unavailable right now.";
+  return "Search failed. Please try again.";
+}
 
-// D-pad friendly year filter: recent release years as pills (no text entry).
-const RECENT_YEARS = Array.from({ length: 10 }, (_, i) => String(new Date().getFullYear() - i));
-
-export function SearchScreen({
-  onSelectTitle,
-  onBack,
-  active = true,
-}: {
-  onSelectTitle: (t: Title) => void;
+export function SearchScreen({ onSelectTitle, onBack, active = true }: {
+  onSelectTitle: (title: Title) => void;
   onBack: () => void;
-  /** False while Search is kept mounted but hidden behind Details. */
   active?: boolean;
 }) {
   const [state, setState] = useState<SearchState>({ phase: "idle" });
   const [inputValue, setInputValue] = useState("");
   const [filters, setFilters] = useState<SearchFilters>({});
-  const [recents, setRecents] = useState<string[]>(() => loadRecents());
+  const [recents, setRecents] = useState(() => loadRecents());
+  const [keyboardVisible, setKeyboardVisible] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
-  const [keyboardVisible, setKeyboardVisible] = useState(true);
-  const filtersRef = useRef(filters);
-  filtersRef.current = filters;
   const abortRef = useRef<AbortController | null>(null);
-  // Declared before useFocusRestore so the element is registered with the
-  // nav engine before the restore effect tries to focus it.
-  const searchInput = useFocusable({ id: "search-input", screen: "search", disabled: keyboardVisible });
-  useFocusRestore("search", "search-input", active);
-
+  const focusResultsRef = useRef(false);
   const keyConfigured = hasApiKey();
 
-  // Cleanup in-flight request on unmount.
-  useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
+  useFocusRestore("search", keyboardVisible ? "kb-a" : "search-edit", active);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const runSearch = useCallback(async (query: string, page: number, activeFilters: SearchFilters) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setLoadMoreError(null);
-    setState((s) =>
-      page === 1 ? { phase: "loading", query } : s // keep results visible while paging
-    );
+    if (page === 1) setState({ phase: "loading", query });
     try {
       const result = await searchTitles(query, page, controller.signal, activeFilters);
-      if (page === 1) {
-        setRecents(addRecent(query, loadRecents()));
-      }
-      setState((s) => {
-        const prevTitles = s.phase === "results" && s.query === query ? s.titles : [];
-        const merged = page === 1 ? result.titles : [...prevTitles, ...result.titles];
-        if (merged.length === 0) {
-          return { phase: "empty", query };
-        }
-        return {
-          phase: "results",
-          query,
-          titles: merged,
-          page: result.page,
-          totalResults: result.totalResults,
-          hasMore: result.hasMore,
-        };
+      if (controller.signal.aborted) return;
+      if (page === 1) setRecents(addRecent(query, loadRecents()));
+      setState((previous) => {
+        const existing = page > 1 && previous.phase === "results" && previous.query === query
+          ? previous.titles : [];
+        const titles = [...existing, ...result.titles];
+        if (!titles.length) return { phase: "empty", query };
+        return { phase: "results", query, titles, page: result.page,
+          totalResults: result.totalResults, hasMore: result.hasMore };
       });
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      const omdbErr = err as OmdbResponseError;
-      if (page > 1) {
-        // Failed pagination keeps existing results and surfaces an inline retry.
-        setLoadMoreError(friendlyError(omdbErr));
-        return;
-      }
-      setState({ phase: "error", query, message: friendlyError(omdbErr) });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const message = friendlyError(error as OmdbResponseError);
+      if (page > 1) setLoadMoreError(message);
+      else setState({ phase: "error", query, message });
     }
   }, []);
 
-  const friendlyError = (err: OmdbResponseError): string => {
-    switch (err.kind) {
-      case "network":
-        return "Could not reach the search service. Check the network connection and try again.";
-      case "api":
-        return err.message || "The search service reported an error.";
-      case "parse":
-        return "The search service returned an unexpected response.";
-      default:
-        return "Something went wrong. Please try again.";
+  const closeKeyboard = useCallback(() => {
+    platform.dismissKeyboard();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    focusResultsRef.current = true;
+    setKeyboardVisible(false);
+  }, []);
+
+  const submitSearch = useCallback((override?: string, nextFilters = filters) => {
+    const query = (override ?? inputValue).trim();
+    if (!query || !keyConfigured) return;
+    closeKeyboard();
+    void runSearch(query, 1, nextFilters);
+  }, [inputValue, keyConfigured, filters, closeKeyboard, runSearch]);
+
+  const openKeyboard = useCallback(() => {
+    focusResultsRef.current = false;
+    setKeyboardVisible(true);
+  }, []);
+
+  // Submit dismisses both keyboards; Select then opens the first result.
+  useEffect(() => {
+    if (!active) return;
+    if (keyboardVisible) {
+      nav.focus("kb-a", { pushHistory: false });
+      return;
     }
-  };
+    if (!focusResultsRef.current) return;
+    const focusId = state.phase === "results" ? `search-${state.titles[0]!.id}`
+      : state.phase === "error" ? "search-retry" : "search-edit";
+    if (nav.focus(focusId, { pushHistory: false }) && state.phase !== "loading") {
+      focusResultsRef.current = false;
+    }
+  }, [keyboardVisible, state, active]);
 
-  // Explicit submit only — no requests on every keystroke.
-  const submitSearch = useCallback(
-    (override?: string) => {
-      const query = (override ?? inputValue).trim();
-      if (!query) return;
-      if (!keyConfigured) return;
-      setState({ phase: "loading", query });
-      void runSearch(query, 1, filters);
-    },
-    [inputValue, keyConfigured, filters, runSearch]
-  );
-
-  const updateFilters = useCallback(
-    (next: SearchFilters) => {
-      setFilters(next);
-      const query =
-        state.phase === "results" || state.phase === "empty" || state.phase === "error"
-          ? state.query
-          : inputValue.trim();
-      if (query && keyConfigured) {
-        setState({ phase: "loading", query });
-        void runSearch(query, 1, next);
+  useEffect(() => {
+    if (!active || !keyboardVisible) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Backspace" && isBackKey(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeKeyboard();
+        return;
       }
-    },
-    [state, inputValue, keyConfigured, runSearch]
-  );
+      // Physical keyboards can type without opening Fire TV's system IME.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLInputElement && !focused.readOnly) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key.length === 1 || event.key === "Backspace") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setInputValue((value) => event.key === "Backspace" ? value.slice(0, -1) : value + event.key);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [active, keyboardVisible, closeKeyboard]);
 
-  const loadMore = useCallback(() => {
+  const loadMore = () => {
     if (state.phase !== "results" || !state.hasMore || loadingMore) return;
     setLoadingMore(true);
-    setLoadMoreError(null);
-    void runSearch(state.query, state.page + 1, filtersRef.current).finally(() => setLoadingMore(false));
-  }, [state, loadingMore, runSearch]);
-
-  const retry = useCallback(() => {
-    const query = state.phase === "error" || state.phase === "empty" ? state.query : inputValue;
-    if (!query) return;
-    setState({ phase: "loading", query });
-    void runSearch(query, 1, filtersRef.current);
-  }, [state, inputValue, runSearch]);
-
-  const results =
-    state.phase === "results"
-      ? state.titles
-      : [];
-
-  // When the on-screen keyboard is open, Back (Escape) hides it instead of
-  // leaving the screen; a second Back exits Search. Capture phase beats the
-  // global useDpad window listener.
-  useEffect(() => {
-    if (!keyboardVisible || !active) return;
-    function onKeyDownCapture(event: KeyboardEvent): void {
-      if (isBackKey(event)) {
-        event.preventDefault();
-        event.stopPropagation();
-        setKeyboardVisible(false);
-      }
-    }
-    window.addEventListener("keydown", onKeyDownCapture, true);
-    return () => window.removeEventListener("keydown", onKeyDownCapture, true);
-  }, [keyboardVisible, active]);
-
-  // When the keyboard hides, hand focus back to the text input.
-  useEffect(() => {
-    if (!keyboardVisible) nav.focus("search-input", { pushHistory: false });
-  }, [keyboardVisible]);
-
-  // When the keyboard is open, start on the first letter key — the text
-  // input is read-only then, so it must not take focus.
-  useEffect(() => {
-    if (keyboardVisible) nav.focus("kb-q", { pushHistory: false });
-  }, [keyboardVisible]);
+    void runSearch(state.query, state.page + 1, filters).finally(() => setLoadingMore(false));
+  };
 
   return (
-    <div className="screen" aria-label="Search">
+    <div className="screen search-screen" aria-label="Search">
       <div className="top-bar">
-        <div className="brand-mark">
-          <span className="display-lg">
-            Search <span className="brand-accent">titles</span>
-          </span>
-        </div>
+        <h1 className="display-lg">Search</h1>
         <div className="spacer" />
-        <FocusButton focusId="search-back" screen="search" onClick={onBack} ariaLabel="Back to home">
-          Back
-        </FocusButton>
+        <FocusButton focusId="search-back" screen="search" onClick={onBack} ariaLabel="Back to home">Back</FocusButton>
       </div>
-
-      <div className={`search-box glass${searchInput.focused && !keyboardVisible ? " is-focused" : ""}`}>
-        <SearchIcon />
-        <input
-          id="search-input"
-          ref={searchInput.ref as React.RefCallback<HTMLInputElement>}
-          type="text"
-          placeholder="Type a movie or TV show title, then press Enter"
-          value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              submitSearch();
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setKeyboardVisible(true);
-            }
-          }}
-          readOnly={keyboardVisible}
-          aria-label="Search query"
-        />
-      </div>
-
-      <div className="search-filters" role="group" aria-label="Search filters">
-        <span className="muted filter-label">Type</span>
-        {(["", "movie", "series"] as const).map((type) => (
-          <FocusButton
-            key={type || "all"}
-            focusId={`search-filter-type-${type || "all"}`}
-            screen="search"
-            group="search-filters"
-            className={`btn btn-pill${(filters.type ?? "") === type ? " is-active" : ""}`}
-            onClick={() => updateFilters({ ...filters, type: type || undefined })}
-            ariaLabel={`Filter type ${type || "all"}`}
-          >
-            {type === "" ? "All" : type === "movie" ? "Movies" : "Series"}
-          </FocusButton>
-        ))}
-        <span className="muted filter-label">Year</span>
-        <FocusButton
-          focusId="search-filter-year-any"
-          screen="search"
-          group="search-filters"
-          className={`btn btn-pill${filters.year ? "" : " is-active"}`}
-          onClick={() => updateFilters({ ...filters, year: undefined })}
-          ariaLabel="Filter year any"
-        >
-          Any
-        </FocusButton>
-        {RECENT_YEARS.map((year) => (
-          <FocusButton
-            key={year}
-            focusId={`search-filter-year-${year}`}
-            screen="search"
-            group="search-filters"
-            className={`btn btn-pill${filters.year === year ? " is-active" : ""}`}
-            onClick={() => updateFilters({ ...filters, year })}
-            ariaLabel={`Filter year ${year}`}
-          >
-            {year}
-          </FocusButton>
-        ))}
-      </div>
-
-      {keyboardVisible ? (
-        <OnScreenKeyboard
-          value={inputValue}
-          onChange={setInputValue}
-          onSubmit={submitSearch}
-          onExit={() => setKeyboardVisible(false)}
-          disabled={state.phase === "loading"}
-        />
-      ) : (
-        <div className="kb-closed">
-          <FocusButton
-            focusId="search-submit"
-            screen="search"
-            className="btn btn-primary"
-            onClick={() => submitSearch()}
-            disabled={!inputValue.trim() || state.phase === "loading"}
-            ariaLabel="Search"
-          >
-            Search
-          </FocusButton>
-          <FocusButton
-            focusId="kb-open"
-            screen="search"
-            className="btn btn-pill"
-            onClick={() => setKeyboardVisible(true)}
-            ariaLabel="Show on-screen keyboard"
-          >
-            ⌨ Keyboard
-          </FocusButton>
-          {platform.isAndroid && (
-            <FocusButton
-              focusId="kb-system"
-              screen="search"
-              className="btn btn-pill"
-              onClick={() => {
-                nav.focus("search-input", { pushHistory: false });
-                platform.showKeyboard();
-              }}
-              ariaLabel="Open system keyboard"
-            >
-              ⌨ System keyboard
-            </FocusButton>
+      <div className={`search-layout${keyboardVisible ? " is-editing" : ""}`}>
+        {keyboardVisible && (
+          <aside className="search-entry" aria-label="Enter a title">
+            <label className="search-box">
+              <span className="sr-only">Movie or TV show</span>
+              <input type="search" placeholder="Movie or TV show" aria-label="Search query"
+                value={inputValue} onChange={(event) => setInputValue(event.target.value)}
+                readOnly={platform.isAndroid} inputMode={platform.isAndroid ? "none" : "search"}
+                enterKeyHint="search" autoComplete="off" autoCapitalize="none" tabIndex={-1}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") { event.preventDefault(); submitSearch(); }
+                }} />
+            </label>
+            <OnScreenKeyboard value={inputValue} onChange={setInputValue}
+              onSubmit={submitSearch} disabled={!keyConfigured} />
+          </aside>
+        )}
+        <section className="search-results" aria-label="Search results" aria-busy={state.phase === "loading"}>
+          {!keyboardVisible && (
+            <div className="search-summary">
+              <h2 className="title-md">{state.phase === "idle" ? "Find something to watch" : `“${state.query}”`}</h2>
+              <FocusButton focusId="search-edit" screen="search" onClick={openKeyboard}>Edit search</FocusButton>
+            </div>
           )}
-        </div>
-      )}
-
-      {!keyConfigured && (
-        <div className="status-block">
-          <h2 className="display-lg">Search unavailable</h2>
-          <p className="body-lg muted">
-            No OMDb API key is configured. Set <code>VITE_OMDB_API_KEY</code> when building — see README.
-          </p>
-        </div>
-      )}
-
-      {keyConfigured && state.phase === "idle" && (
-        <div className="status-block">
-          <p className="body-lg muted">
-            Type a title and press Enter to search. Press the down arrow to leave the search field.
-          </p>
-          {recents.length > 0 && (
-            <div className="recent-searches" role="group" aria-label="Recent searches">
-              <span className="muted filter-label">Recent</span>
-              <div className="recent-list">
-                {recents.map((q, i) => (
-                  <span className="recent-chip" key={q}>
-                    <FocusButton
-                      focusId={`search-recent-${i}`}
-                      screen="search"
-                      group="recent-searches"
-                      className="btn btn-pill"
-                      onClick={() => {
-                        setInputValue(q);
-                        submitSearch(q);
-                      }}
-                      ariaLabel={`Search ${q} again`}
-                    >
-                      {q}
-                    </FocusButton>
-                  </span>
-                ))}
-                <FocusButton
-                  focusId="search-recent-clear"
-                  screen="search"
-                  group="recent-searches"
-                  className="btn btn-pill"
+          {!keyboardVisible && state.phase !== "idle" && (
+            <div className="search-filters" role="group" aria-label="Search filters">
+              {(["", "movie", "series"] as const).map((type) => (
+                <FocusButton key={type || "all"} focusId={`search-filter-${type || "all"}`}
+                  screen="search" group="search-filters"
+                  className={`btn${(filters.type ?? "") === type ? " is-active" : ""}`}
                   onClick={() => {
-                    clearRecents();
-                    setRecents([]);
-                  }}
-                  ariaLabel="Clear recent searches"
-                >
-                  Clear
+                    const next = { type: type || undefined };
+                    setFilters(next);
+                    submitSearch(state.query, next);
+                  }}>
+                  {type === "" ? "All" : type === "movie" ? "Movies" : "TV shows"}
                 </FocusButton>
+              ))}
+            </div>
+          )}
+          <div className="search-results-scroll">
+            {!keyConfigured ? (
+              <div className="search-message"><h2 className="title-md">Search unavailable</h2>
+                <p className="muted">Configure your movie data service to search for titles.</p></div>
+            ) : state.phase === "idle" ? (
+              <div className="search-message">
+                <h2 className="title-md">Find your next watch</h2>
+                <p className="muted">Enter a movie or TV show, then choose Search.</p>
+                {recents.length > 0 && (
+                  <div className="recent-searches">
+                    <h3 className="title-md">Recent searches</h3>
+                    <div className="recent-list">
+                      {recents.map((query, index) => (
+                        <FocusButton key={query} focusId={`search-recent-${index}`} screen="search"
+                          group="recent-searches" onClick={() => { setInputValue(query); submitSearch(query); }}>{query}</FocusButton>
+                      ))}
+                      <FocusButton focusId="search-recent-clear" screen="search"
+                        onClick={() => { clearRecents(); setRecents([]); }}>Clear history</FocusButton>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {keyConfigured && state.phase === "loading" && (
-        <div className="status-block" role="status">
-          <div className="spinner" aria-hidden />
-          <p className="body-lg muted">Searching for “{state.query}”…</p>
-        </div>
-      )}
-
-      {keyConfigured && state.phase === "empty" && (
-        <div className="status-block">
-          <h2 className="display-lg">No results</h2>
-          <p className="body-lg muted">Nothing matched “{state.query}”. Check the spelling or try different words.</p>
-          <FocusButton focusId="search-retry" screen="search" onClick={retry} ariaLabel="Try another search">
-            Try another search
-          </FocusButton>
-        </div>
-      )}
-
-      {keyConfigured && state.phase === "error" && (
-        <div className="status-block">
-          <h2 className="display-lg">Search failed</h2>
-          <p className="body-lg muted">{state.message}</p>
-          <FocusButton focusId="search-retry" screen="search" onClick={retry} ariaLabel="Retry search">
-            Retry
-          </FocusButton>
-        </div>
-      )}
-
-      {keyConfigured && state.phase === "results" && (
-        <>
-          <p className="muted search-hint">
-            {state.totalResults} result{state.totalResults === 1 ? "" : "s"} for “{state.query}”
-          </p>
-          <div className="result-grid" role="list">
-            {results.map((title) => (
-              <TitleCard
-                key={title.id}
-                title={title}
-                focusId={`search-${title.id}`}
-                screen="search"
-                group="search-grid"
-                onSelect={onSelectTitle}
-              />
-            ))}
+            ) : state.phase === "loading" ? (
+              <div className="search-message" role="status"><p className="muted">Searching…</p></div>
+            ) : state.phase === "error" ? (
+              <div className="search-message" role="alert"><h2 className="title-md">Search unavailable</h2>
+                <p className="muted">{state.message}</p>
+                <FocusButton focusId="search-retry" screen="search" onClick={() => submitSearch(state.query)}>Retry</FocusButton>
+              </div>
+            ) : state.phase === "empty" ? (
+              <div className="search-message"><h2 className="title-md">No matches</h2>
+                <p className="muted">Try a different title or choose All above.</p></div>
+            ) : (
+              <>
+                <p className="muted search-count">{state.totalResults} result{state.totalResults === 1 ? "" : "s"}</p>
+                <div className="result-grid" role="list">
+                  {state.titles.map((title) => (
+                    <TitleCard key={title.id} title={title} focusId={`search-${title.id}`}
+                      screen="search" group="search-grid" onSelect={onSelectTitle} />
+                  ))}
+                </div>
+                {loadMoreError && <p className="muted" role="alert">{loadMoreError}</p>}
+                {state.hasMore && (
+                  <div className="load-more-row">
+                    <FocusButton focusId="search-load-more" screen="search" onClick={loadMore} disabled={loadingMore}>
+                      {loadingMore ? "Loading…" : "Load more"}
+                    </FocusButton>
+                  </div>
+                )}
+              </>
+            )}
           </div>
-          {loadMoreError && (
-            <p className="body-sm muted load-more-error" role="alert">
-              {loadMoreError}
-            </p>
-          )}
-          {state.hasMore && (
-            <div className="load-more-row">
-              <FocusButton
-                focusId="search-load-more"
-                screen="search"
-                onClick={loadMore}
-                disabled={loadingMore}
-                ariaLabel="Load more results"
-              >
-                {loadingMore ? "Loading…" : `Load more (page ${state.page + 1})`}
-              </FocusButton>
-            </div>
-          )}
-        </>
-      )}
-
-      <div className="hint-bar">
-        <span>
-          <span className="key">Enter</span>Type / Submit
-        </span>
-        <span>
-          <span className="key">Esc</span>Back
-        </span>
+        </section>
       </div>
     </div>
   );
 }
-

@@ -91,15 +91,17 @@ export function HomeScreen({
   }, [active]);
 
   return (
-    <div className="screen" aria-label="Home">
+    <div className="screen home-screen" aria-label="Home">
       <div className="top-bar">
-        <Logo size={40} tagline="Discovery" />
+        <Logo size={36} />
         <div className="spacer" />
         {!hasApiKey() && <span className="demo-banner">Demo mode</span>}
+        <FocusButton focusId="home-search" screen="home" className="btn nav-link"
+          onClick={onOpenSearch} ariaLabel="Search titles">Search</FocusButton>
         <FocusButton
           focusId="home-sports"
           screen="home"
-          className="btn btn-pill"
+          className="btn nav-link"
           onClick={onOpenSports}
           ariaLabel="Live sports"
         >
@@ -108,24 +110,15 @@ export function HomeScreen({
         <FocusButton
           focusId="home-settings"
           screen="home"
-          className="btn btn-pill"
+          className="btn nav-link"
           onClick={onOpenSettings}
           ariaLabel="Settings"
         >
           Settings
         </FocusButton>
-        <FocusButton
-          focusId="home-search"
-          screen="home"
-          className="btn btn-pill"
-          onClick={onOpenSearch}
-          ariaLabel="Search titles"
-        >
-          Search
-        </FocusButton>
       </div>
-
-      {cw.length > 0 ? (
+      <div className="home-content">
+      {cw.length > 0 && (
         <section className="row-section" aria-label="Continue watching">
           <div className="row-header">
             <h2 className="title-md">Continue Watching</h2>
@@ -151,25 +144,12 @@ export function HomeScreen({
             ))}
           </div>
         </section>
-      ) : (
-        <div className="home-empty">
-          <p className="body-lg muted">
-            Search for a movie or TV show to get started.
-          </p>
-        </div>
       )}
 
       {/* Discovery rows (Trending via TMDB when configured, Featured picks via
           OMDb otherwise) — gives Home real content beyond Continue Watching. */}
       <DiscoveryRows active={active} onSelectTitle={onOpenTitle} />
-
-      <div className="hint-bar">
-        <span>
-          <span className="key">Enter</span>Select
-        </span>
-        <span>
-          <span className="key">Esc</span>Back
-        </span>
+      {!hasApiKey() && <p className="muted home-empty">Search for a movie or TV show to get started.</p>}
       </div>
     </div>
   );

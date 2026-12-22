@@ -9,7 +9,6 @@
  */
 import { useState } from "react";
 import { FocusButton } from "./FocusButton";
-import { Logo } from "./Logo";
 import { useFocusRestore } from "../hooks/useFocusRestore";
 import {
   loadServiceConfig,
@@ -32,6 +31,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
   const [cwCount, setCwCount] = useState(() => continueWatching().length);
   const [dataNote, setDataNote] = useState<string | null>(null);
+  const [showAbout, setShowAbout] = useState(false);
 
   const choose = (id: string) => {
     setConfig(setActiveService(id));
@@ -64,7 +64,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   return (
     <div className="screen" aria-label="Settings">
       <div className="top-bar">
-        <Logo size={36} tagline="Settings" />
+        <h1 className="display-lg">Settings</h1>
         <div className="spacer" />
         <FocusButton focusId="settings-back" screen="settings" onClick={onBack} ariaLabel="Back">
           Back
@@ -72,9 +72,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
       </div>
 
       <div className="settings-body">
-        <h2 className="title-md">Play service</h2>
+        <section className="settings-section" aria-label="Player">
+        <h2 className="title-md">Player</h2>
         <p className="muted settings-hint">
-          Choose which embed provider plays titles. Applies immediately and on every future launch.
+          If a movie will not load, try the other player.
         </p>
 
         <div className="settings-list">
@@ -85,14 +86,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             );
           })}
         </div>
-        <p className="muted settings-hint">
-          Current active:{" "}
-          <strong className="brand-accent">
-            {config.services.find((s) => s.id === config.activeService)?.name ?? "—"}
-          </strong>
-        </p>
-
-        <h2 className="title-md">Playback &amp; accessibility</h2>
+        </section>
+        <section className="settings-section" aria-label="Playback">
+        <h2 className="title-md">Playback</h2>
         <div className="settings-list">
           <FocusButton
             focusId="settings-autoplay"
@@ -129,7 +125,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           </FocusButton>
         </div>
 
-        <h2 className="title-md">Data</h2>
+        </section>
+        <section className="settings-section" aria-label="App">
+        <h2 className="title-md">App</h2>
         <div className="settings-list">
           <FocusButton
             focusId="settings-clear-history"
@@ -160,7 +158,12 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           </p>
         )}
 
-        <h2 className="title-md">About &amp; diagnostics</h2>
+        <FocusButton focusId="settings-about" screen="settings" className="settings-option"
+          onClick={() => setShowAbout((visible) => !visible)}>
+          <span className="so-name">About Sing TV</span>
+          <span className="so-badge">{showAbout ? "Hide" : "Details"}</span>
+        </FocusButton>
+        {showAbout && <>
         <dl className="settings-diagnostics">
           <dt>Version</dt>
           <dd>{typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"}</dd>
@@ -174,18 +177,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           <dd>{cwCount} item{cwCount === 1 ? "" : "s"}</dd>
         </dl>
         <p className="muted settings-hint">
-          Escape hatch: press <span className="key">Enter</span> three times, then{" "}
-          <span className="key">Back</span> three times to reload the app from any screen.
+          To restart from any screen, press Select three times, then Back three times.
         </p>
-      </div>
-
-      <div className="hint-bar">
-        <span>
-          <span className="key">Enter</span>Activate
-        </span>
-        <span>
-          <span className="key">Esc</span>Back
-        </span>
+        </>}
+        </section>
       </div>
     </div>
   );
@@ -210,8 +205,7 @@ function ServiceOption({
       ariaLabel={`${service.name}${active ? " (active)" : ""}`}
     >
       <span className="so-name">{service.name}</span>
-      <span className="so-type">{service.type}</span>
-      <span className={`so-badge${active ? " is-active" : ""}`}>{active ? "Active" : "Activate"}</span>
+      <span className={`so-badge${active ? " is-active" : ""}`}>{active ? "Selected" : "Select"}</span>
     </FocusButton>
   );
 }

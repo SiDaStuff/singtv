@@ -4,14 +4,19 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
+import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -100,6 +105,19 @@ public class MainActivity extends Activity {
                 // Never let an embed/ad navigate the top-level app away; subframes
                 // (the player iframe) may navigate freely.
                 return request.isForMainFrame();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                reportResourceError(request.getUrl().toString(), error.getErrorCode(),
+                        error.getDescription().toString());
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.cancel();
+                reportResourceError(error.getUrl(), WebViewClient.ERROR_FAILED_SSL_HANDSHAKE,
+                        "Certificate error (" + error.getPrimaryError() + ")");
             }
 
             @Override
@@ -256,8 +274,21 @@ public class MainActivity extends Activity {
                 "window.dispatchEvent(new CustomEvent(" + jsString(name) + "));", null);
     }
 
+    private void reportResourceError(String url, int errorCode, String description) {
+        // Log host/code for ADB diagnostics, without query strings or tokens.
+        Log.w("SingTV.Network", "host=" + Uri.parse(url).getHost()
+                + " code=" + errorCode + " detail=" + description);
+        if (webView == null) return;
+        String js = "window.dispatchEvent(new CustomEvent('singtv:resourceerror',{detail:{"
+                + "url:" + jsString(url) + ",errorCode:" + errorCode
+                + ",description:" + jsString(description) + "}}));";
+        webView.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
     private static String jsString(String s) {
-        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        return org.json.JSONObject.quote(s);
     }
 
     /** Minimal bridge exposed to the web app as window.AndroidShell. */

@@ -24,22 +24,16 @@ export function Logo({ size = 40, wordmark = true, tagline }: LogoProps) {
         viewBox="0 0 64 64"
         aria-hidden
       >
-        <defs>
-          <linearGradient id="singtv-logo-g" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#a8f0df" />
-            <stop offset="1" stopColor="#6fd0ba" />
-          </linearGradient>
-        </defs>
-        <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#singtv-logo-g)" />
+        <rect x="2" y="2" width="60" height="60" rx="12" fill="currentColor" />
         {/* sine wave + play hint */}
         <path
           d="M14 40 Q22 26 30 40 T46 40"
           fill="none"
-          stroke="#06251d"
+          stroke="#0f1115"
           strokeWidth="5.5"
           strokeLinecap="round"
         />
-        <circle cx="46" cy="24" r="4.5" fill="#06251d" />
+        <circle cx="46" cy="24" r="4.5" fill="#0f1115" />
       </svg>
       {wordmark && (
         <span className="logo-text">
