@@ -174,7 +174,8 @@ describe("VidFast controls", () => {
 
   async function report(data: Record<string, unknown>, source: MessageEventSource | null = frame.contentWindow) {
     await act(async () => {
-      window.dispatchEvent(new MessageEvent("message", { origin, source, data: { type: "PLAYER_EVENT", data } }));
+      const playerId = new URL(frame.src).searchParams.get("playerId");
+      window.dispatchEvent(new MessageEvent("message", { origin, source, data: { type: "PLAYER_EVENT", data: { playerId, ...data } } }));
     });
   }
   function lastRequest(command: string): { command: string; requestId: string; time?: number; muted?: boolean } {
@@ -191,6 +192,7 @@ describe("VidFast controls", () => {
     await act(async () => { root.render(<PlayerScreen target={target} onExit={onExit} />); });
     frame = container.querySelector("iframe")!;
     post = vi.spyOn(frame.contentWindow!, "postMessage");
+    await report({ event: "ready", stage: "bridge", ready: false, controlState: "ready" });
     await act(async () => { frame.dispatchEvent(new Event("load")); });
     await report({ event: "playerstatus", playing: true, muted: false, currentTime: 120, duration: 7200, ready: true, controlState: "playing" });
   });
@@ -276,7 +278,7 @@ describe("VidFast controls", () => {
   it("leaves state unchanged on permission denial, stops controls and offers a remote fallback", async () => {
     await press("Enter");
     await report({ event: "commandresult", ...lastRequest("pause"), ok: false, code: "unauthorized" });
-    expect(container.querySelector(".player-control-notice")?.textContent).toContain("does not allow app controls");
+    expect(container.querySelector(".player-control-notice")?.textContent).toContain("rejected app controls (unauthorized)");
     expect(nav.current()).toBe("player-native-controls");
     await act(async () => { nav.focus("player-playpause"); });
     const count = post.mock.calls.length;
@@ -289,7 +291,7 @@ describe("VidFast controls", () => {
     expect(post).toHaveBeenCalledTimes(count);
     expect(container.textContent).toContain("Pause");
     await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
-    expect(container.querySelector(".player-control-notice")?.textContent).toContain("does not allow app controls");
+    expect(container.querySelector(".player-control-notice")?.textContent).toContain("rejected app controls (unauthorized)");
   });
 
   it("lets the iframe receive input only in explicit player-controls mode, and Back always returns", async () => {
@@ -326,8 +328,50 @@ describe("VidFast controls", () => {
     await press("Enter");
     expect(post).toHaveBeenCalledTimes(count);
     await report({ event: "controlstatechange", ready: true, controlState: "paused", playing: false });
+    expect(post).toHaveBeenCalledTimes(count + 1);
+    expect(lastRequest("getStatus")).toBeTruthy();
     await act(async () => { nav.focus("player-playpause"); });
     await press("Enter");
     expect(lastRequest("play")).toBeTruthy();
+  });
+
+  it("waits for media readiness even after the iframe and bridge have loaded", async () => {
+    await report({ event: "ready", stage: "bridge", ready: false, controlState: "ready" });
+    const count = post.mock.calls.length;
+    await press("Enter");
+    expect(post).toHaveBeenCalledTimes(count);
+    expect(container.querySelector(".player-control-notice")?.textContent).toContain("loading media");
+    await report({ event: "ready", stage: "media", ready: true, controlState: "paused", playing: false });
+    await press("Enter");
+    expect(lastRequest("play")).toBeTruthy();
+  });
+
+  it("uses the iframe playerId on commands and ignores replies for a different instance", async () => {
+    const playerId = new URL(frame.src).searchParams.get("playerId");
+    expect(playerId).toBeTruthy();
+    await press("Enter");
+    const pause = lastRequest("pause");
+    expect(pause).toMatchObject({ playerId });
+    await report({ event: "commandresult", ...pause, playerId: "earlier-iframe", ok: true, playing: false });
+    expect(document.activeElement?.textContent).toBe("Pause");
+    await report({ event: "commandresult", ...pause, ok: true, playing: false });
+    expect(document.activeElement?.textContent).toBe("Play");
+  });
+
+  it("registers the listener before assigning src, catching an immediate ready message", async () => {
+    await act(async () => { root.unmount(); });
+    const setter = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!;
+    vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(function (this: HTMLIFrameElement, value: string) {
+      setter.call(this, value);
+      const playerId = new URL(value).searchParams.get("playerId");
+      window.dispatchEvent(new MessageEvent("message", { origin, source: this.contentWindow,
+        data: { type: "PLAYER_EVENT", data: { playerId, event: "ready", stage: "media", ready: true,
+          controlState: "playing", playing: true, currentTime: 17, duration: 7200 } } }));
+    });
+    root = createRoot(container);
+    await act(async () => { root.render(<PlayerScreen target={target} onExit={onExit} />); });
+    frame = container.querySelector("iframe")!;
+    expect(container.textContent).toContain("Pause");
+    expect(container.querySelector(".scrubber-times")?.textContent).toContain("0:17");
   });
 });

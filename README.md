@@ -132,7 +132,11 @@ using the previous VidFast domains are normalized when building an embed URL.
 The app uses `remote=true` for VidFast's TV navigation and preserves the referrer.
 
 The integration follows the provider's [command reference](https://docs.vidfast.vc/cmds)
-and [player events](https://docs.vidfast.vc/events): commands use unique request IDs,
+and [player events](https://docs.vidfast.vc/events): the message listener is registered
+before the iframe navigates. Each iframe has its own `playerId`, echoed in commands
+and validated on events. The bridge-ready event triggers one public status request;
+playback controls wait for media readiness. After an interaction prompt clears,
+the app requests a fresh status without replaying rejected commands. Commands use unique request IDs,
 incoming messages must match the direct iframe window and final origin, and the
 overlay updates from media snapshots or successful acknowledgements. Unmute also
 restores the last audible volume if the provider's volume is zero. Rejected or
@@ -144,7 +148,9 @@ DNS-verified HTTPS embedding website with VidFast's external-controls switch
 enabled. Fire OS serves the bundled app from `appassets.androidplatform.net`,
 which this app cannot DNS-verify. Changing message fields or referrers cannot grant
 that permission. VidFast may also require a real viewer action inside its player.
-The app reports these restrictions instead of implying the controls succeeded.
+The API integration is enabled for ready sessions; the app does not infer a denial
+from the device type or origin. It reports the actual code/message only when the
+provider rejects a command, and does not imply the control succeeded.
 
 Choose **Player controls** to use VidFast's own TV controls with the remote. This
 explicit mode releases iframe focus and forwards real Android key-down/key-up

@@ -10,7 +10,7 @@
  * Back shows the overlay, then exits. Progress is keyed per-episode and
  * throttled (trailing write + flush on pause/seek/exit/ended/unmount).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useFocusable } from "../hooks/useFocusable";
 import { useFocusRestore } from "../hooks/useFocusRestore";
 import { usePlaybackFocus } from "../hooks/usePlaybackFocus";
@@ -347,6 +347,10 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const [controlsBlocked, setControlsBlocked] = useState(false);
   const [embedControls, setEmbedControls] = useState(false);
   const accessDeniedRef = useRef(false);
+  const mediaReadyRef = useRef(false);
+  const bridgeReadyRef = useRef(false);
+  const waitingForInteractionRef = useRef(false);
+  const instanceId = useId().replace(/[^A-Za-z0-9_-]/g, "");
   const pendingCommands = useRef(new Map<PlayerCommand, { id: string; timer: number }>());
   const seekIntentRef = useRef<number | null>(null);
   // Resume position for the current episode (per-episode progress key).
@@ -386,7 +390,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const embedUrl = useMemo(() => {
     if (phase === "picker" || !service) return null;
     try {
-      return buildServiceEmbedUrl(
+      const url = new URL(buildServiceEmbedUrl(
         service,
         { kind: kind === "tv" ? "series" : "movie", tmdbId: tmdbId ?? undefined, imdbId: item.imdbId, season, episode },
         {
@@ -396,11 +400,13 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           sub: prefs.subtitle || undefined,
           autonext: kind === "tv" ? prefs.autoplayNext : undefined,
         }
-      );
+      ));
+      if (service.type === "vidfast") url.searchParams.set("playerId", `singtv-${instanceId}-${retryNonce}`);
+      return url.href;
     } catch {
       return null;
     }
-  }, [phase, service, kind, tmdbId, item.imdbId, season, episode, resumeSeconds, prefs.subtitle, prefs.autoplayNext]);
+  }, [phase, service, kind, tmdbId, item.imdbId, season, episode, resumeSeconds, prefs.subtitle, prefs.autoplayNext, instanceId, retryNonce]);
   const restorePlaybackFocus = usePlaybackFocus(!embedControls && phase !== "picker" && !!embedUrl, "player",
     ".player-screen button", phase === "error" ? "player-retry" : "player-playpause");
 
@@ -409,6 +415,9 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     setControlNotice(null);
     setControlsBlocked(false);
     accessDeniedRef.current = false;
+    mediaReadyRef.current = false;
+    bridgeReadyRef.current = false;
+    waitingForInteractionRef.current = false;
     setEmbedControls(false);
     seekIntentRef.current = null;
     const pending = pendingCommands.current;
@@ -584,9 +593,14 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           controlState?: string;
           ready?: boolean;
           fatal?: boolean;
+          stage?: string;
         };
         if (!data || typeof data.event !== "string") return;
         if (svc.type === "vidfast") {
+          if (data.event === "ready" && data.stage === "bridge" && !bridgeReadyRef.current) {
+            bridgeReadyRef.current = true;
+            sendPlayerCommand(svc, frameRef.current, "getStatus");
+          }
           if (data.event === "commandresult") {
             const pending = data.command && pendingCommands.current.get(data.command);
             if (!pending || pending.id !== data.requestId) return;
@@ -596,7 +610,10 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
             if (data.ok === false) {
               const denied = ["unauthorized", "controls_disabled", "suspended", "authorization_unavailable"].includes(data.code ?? "");
               const interaction = ["interaction_required", "ad_pending"].includes(data.code ?? "");
+              const notReady = ["not_ready", "queue_overflow"].includes(data.code ?? "");
               if (denied) accessDeniedRef.current = true;
+              if (notReady) mediaReadyRef.current = false;
+              if (interaction) waitingForInteractionRef.current = true;
               if (denied || interaction) {
                 setControlsBlocked(true);
                 for (const request of pendingCommands.current.values()) window.clearTimeout(request.timer);
@@ -604,7 +621,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
                 seekIntentRef.current = null;
               }
               setControlNotice(denied
-                ? "VidFast does not allow app controls for this session. Choose Player controls to use the remote, or choose another player in Settings."
+                ? `VidFast rejected app controls (${data.code}). ${data.message || "Check the website’s external-controls permission."} Player controls are still available.`
                 : interaction ? "VidFast needs an action inside its player. Choose Player controls, then follow its prompts. Back returns to app controls."
                 : `VidFast could not ${data.command}: ${data.message || data.code || "request failed"}. Try Player controls.`);
               showOverlayRef.current?.();
@@ -625,6 +642,9 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           }
           if (data.event === "error") {
             if (data.fatal === true) {
+              mediaReadyRef.current = false;
+              for (const request of pendingCommands.current.values()) window.clearTimeout(request.timer);
+              pendingCommands.current.clear();
               setPhase("error");
             } else {
               setControlNotice(data.message || "VidFast reported a playback problem. Try Player controls.");
@@ -632,13 +652,27 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
             }
             return;
           }
-          if (data.event === "ready" || data.event === "controlstatechange" || data.event === "playerstatus") {
+          if (typeof data.ready === "boolean" || typeof data.controlState === "string") {
+            if (typeof data.ready === "boolean") mediaReadyRef.current = data.ready;
             if (["interaction_required", "ad_pending"].includes(data.controlState ?? "")) {
+              waitingForInteractionRef.current = true;
+              mediaReadyRef.current = false;
               setControlsBlocked(true);
+              for (const request of pendingCommands.current.values()) window.clearTimeout(request.timer);
+              pendingCommands.current.clear();
+              seekIntentRef.current = null;
               setControlNotice("VidFast needs an action inside its player. Choose Player controls, then follow its prompts. Back returns to app controls.");
             } else if (!accessDeniedRef.current && data.ready === true && ["playing", "paused"].includes(data.controlState ?? "")) {
+              const wasWaiting = waitingForInteractionRef.current;
+              waitingForInteractionRef.current = false;
               setControlsBlocked(false);
               setControlNotice(null);
+              if (wasWaiting && data.event === "controlstatechange") {
+                // Resume from a fresh snapshot, never replay a denied action.
+                sendPlayerCommand(svc, frameRef.current, "getStatus");
+              }
+            } else if (data.ready === false || data.controlState === "ready") {
+              mediaReadyRef.current = false;
             }
           }
         }
@@ -684,7 +718,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
             }
           }
         }
-        if (data.event === "play" || data.event === "pause" || data.event === "seeked" || data.event === "playerstatus") {
+        if (data.event === "play" || data.event === "pause" || data.event === "seeked" || data.event === "playerstatus" || data.event === "ready") {
           // frame is alive and responding — switch from loading to playing
           setPhase((p) => (p === "loading" ? "playing" : p));
         }
@@ -703,6 +737,13 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [service, target.kind, prefs.autoplayNext, season, episode, trackProgress, flushPending, writeProgress, goToEpisode]);
+
+  // Register the message listener above before starting navigation. A src
+  // attribute in render can race the bridge's first ready event.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (frame && embedUrl && frame.getAttribute("src") !== embedUrl) frame.src = embedUrl;
+  }, [embedUrl, retryNonce]);
 
   // No embeddable id: focus the Back button of the unavailable state.
   useEffect(() => {
@@ -760,6 +801,10 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       if (!service) return false;
       if (service.type === "vidfast" && (controlsBlocked || accessDeniedRef.current)) {
         nav.focus("player-native-controls");
+        return false;
+      }
+      if (service.type === "vidfast" && !mediaReadyRef.current) {
+        setControlNotice("VidFast is loading media. App controls will be available when the player is ready.");
         return false;
       }
       const id = sendPlayerCommand(service, frameRef.current, cmd, value);
@@ -993,7 +1038,6 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           key={`${retryNonce}-${season ?? 0}-${episode ?? 0}`}
           ref={frameRef}
           className="player-frame"
-          src={embedUrl}
           title={`${item.title} player`}
           tabIndex={-1}
           referrerPolicy="strict-origin-when-cross-origin"
@@ -1001,7 +1045,6 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           allowFullScreen
           onLoad={() => {
             setPhase((p) => (p === "loading" ? "playing" : p));
-            if (service?.type === "vidfast") sendPlayerCommand(service, frameRef.current, "getStatus");
           }}
           onError={() => setPhase("error")}
         />

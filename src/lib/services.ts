@@ -255,6 +255,8 @@ export function sendPlayerCommand(
   // commands require the embedding website's external-controls permission.
   const requestId = `singtv-${++requestSequence}`;
   const payload: Record<string, unknown> = { command: cmd, requestId };
+  const playerId = frame.src ? new URL(frame.src).searchParams.get("playerId") : null;
+  if (playerId) payload.playerId = playerId;
   if (cmd === "seek") payload.time = value;
   else if (cmd === "volume") payload.level = value;
   else if (cmd === "mute") payload.muted = value;
@@ -306,5 +308,9 @@ export function parseServicePlayerMessage(
   if (!raw || typeof raw !== "object") return null;
   if (raw.type !== "PLAYER_EVENT" && raw.type !== "MEDIA_DATA") return null;
   if (!raw.data || typeof raw.data !== "object" || Array.isArray(raw.data)) return null;
+  if (service.type === "vidfast" && frame && raw.type === "PLAYER_EVENT") {
+    const playerId = new URL(frame.src).searchParams.get("playerId");
+    if (playerId && (raw.data as Record<string, unknown>).playerId !== playerId) return null;
+  }
   return raw as { type: string; data: Record<string, unknown> };
 }
