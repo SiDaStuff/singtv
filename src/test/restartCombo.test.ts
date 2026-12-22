@@ -10,7 +10,7 @@ function fresh(): ComboState {
 describe("restart combo (Enter×3 then Back×3)", () => {
   it("does not fire before 3 enters and 3 backs", () => {
     const s = fresh();
-    let t = 0;
+    const t = 0;
     expect(comboTransition(s, "enter", t)).toBe(false);
     expect(comboTransition(s, "enter", t)).toBe(false);
     expect(comboTransition(s, "enter", t)).toBe(false);
@@ -33,7 +33,7 @@ describe("restart combo (Enter×3 then Back×3)", () => {
 
   it("voids progress when the back window expires", () => {
     const s = fresh();
-    let t = 0;
+    const t = 0;
     for (let i = 0; i < 3; i++) comboTransition(s, "enter", t);
     comboTransition(s, "back", t);
     comboTransition(s, "back", t + 100);
@@ -45,7 +45,7 @@ describe("restart combo (Enter×3 then Back×3)", () => {
 
   it("ignores back presses during the enter phase", () => {
     const s = fresh();
-    let t = 0;
+    const t = 0;
     comboTransition(s, "enter", t);
     comboTransition(s, "enter", t);
     comboTransition(s, "back", t); // only 2 enters so far
@@ -58,7 +58,7 @@ describe("restart combo (Enter×3 then Back×3)", () => {
 
   it("enter progress after complete back phase starts a new cycle cleanly", () => {
     const s = fresh();
-    let t = 0;
+    const t = 0;
     for (let i = 0; i < 3; i++) comboTransition(s, "enter", t);
     for (let i = 0; i < 2; i++) comboTransition(s, "back", t);
     // user gives up and starts pressing enter again: back progress voids
@@ -69,7 +69,7 @@ describe("restart combo (Enter×3 then Back×3)", () => {
 
   it("extra presses past the required count keep the phase full", () => {
     const s = fresh();
-    let t = 0;
+    const t = 0;
     for (let i = 0; i < 5; i++) comboTransition(s, "enter", t);
     expect(s.enterCount).toBe(3);
     for (let i = 0; i < 3; i++) comboTransition(s, "back", t);

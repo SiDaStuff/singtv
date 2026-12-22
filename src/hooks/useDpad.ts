@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { nav } from "../lib/spatialNav";
 import { directionFromKey } from "../lib/geometry";
 import { platform } from "../lib/platform";
+import { isActivateKey, isBackKey, isTextField } from "../lib/keys";
 import * as restartCombo from "./restartCombo";
 
 export type BackHandler = () => boolean | void;
@@ -26,37 +27,30 @@ interface UseDpadOptions {
  * - Hidden restart combo: Enter ×3 then Back ×3 (each within 4s windows)
  *   reloads the app — an escape hatch if the UI ever wedges.
  *
- * On Vega, the remote's Back key is delivered to web content as a keydown
- * with keyCode 27 (requires allowSystemKeyEvents on the shell's WebView), so
- * the Escape branch below covers both browser and device.
+ * In the Fire TV Android shell, MainActivity forwards the remote's Back key
+ * as a keydown with keyCode 27, so the isBackKey() branch below covers both
+ * browser and device.
  */
 export function useDpad({ enabled = true, onBack, onSelect }: UseDpadOptions = {}): void {
   useEffect(() => {
     if (!enabled) return;
 
-    function isTextField(el: Element | null): boolean {
-      if (!el) return false;
-      const tag = el.tagName.toLowerCase();
-      return tag === "input" || tag === "textarea" || (el as HTMLElement).isContentEditable;
-    }
-
     function handleKeyDown(event: KeyboardEvent): void {
-      const target = event.target as Element | null;
+      // The Android shell dispatches keys on `window`, so fall back to the
+      // focused element to detect active text entry (e.g. system keyboard).
+      const rawTarget = event.target as Element | null;
+      const target = rawTarget && rawTarget.tagName ? rawTarget : document.activeElement;
       const inTextField = isTextField(target);
+      const back = isBackKey(event, target);
 
       // Restart combo tracking runs before anything else so the escape hatch
       // works from any screen, including while a text field has focus.
-      const isBackKey = event.key === "Escape" || (event.key === "Backspace" && !inTextField) || event.keyCode === 27;
-      if (isBackKey) restartCombo.recordBack();
-      else if (event.key === "Enter" || event.key === " ") restartCombo.recordEnter();
+      if (back) restartCombo.recordBack();
+      else if (isActivateKey(event)) restartCombo.recordEnter();
       else if (event.key.startsWith("Arrow")) restartCombo.recordOther();
 
-      // Escape always means "dismiss keyboard first, then back".
-      // keyCode 27 is the hardware Back key on Vega; some device keymaps
-      // deliver it with a non-standard event.key, so normalize.
-      const isBack = event.key === "Escape" || (event.key === "Backspace" && !inTextField) || event.keyCode === 27;
-      if (isBack) {
-        if (event.key === "Backspace" && inTextField) return; // let text editing delete
+      if (back) {
+        if (inTextField && event.key === "Backspace") return; // let text editing delete
         event.preventDefault();
         if (inTextField) {
           platform.dismissKeyboard();
@@ -90,7 +84,7 @@ export function useDpad({ enabled = true, onBack, onSelect }: UseDpadOptions = {
         return;
       }
 
-      if (event.key === "Enter" || event.key === " ") {
+      if (isActivateKey(event)) {
         event.preventDefault();
         const el = nav.currentElement();
         if (el) {

@@ -29,7 +29,7 @@ interface NavEngine {
   register(item: FocusableRegistration): void;
   unregister(id: string): void;
   setDisabled(id: string, disabled: boolean): void;
-  focus(id: string, opts?: { pushHistory?: boolean }): boolean;
+  focus(id: string, opts?: { pushHistory?: boolean; remember?: boolean }): boolean;
   move(direction: Direction): boolean;
   current(): string | null;
   currentElement(): HTMLElement | null;
@@ -38,11 +38,34 @@ interface NavEngine {
   resetHistory(): void;
   scopeScreen(screen: string): void;
   activeScreen(): string | null;
+  /** Last focused id within a screen (survives navigating to other screens). */
+  remembered(screen: string): string | null;
+  /** Forget the remembered focus for a screen (fresh visit). */
+  forgetScreen(screen: string): void;
   setListener(fn: FocusListener): void;
 }
 
 const ALIGNMENT_BONUS = 0.85; // prefer items whose centers line up
 const SAME_GROUP_BONUS = 120; // prefer staying within a row/column
+
+/**
+ * True when the element is actually rendered. Hidden kept-alive screens use
+ * the [hidden] attribute, so display:none can sit on an ancestor — checking
+ * only the element itself (or relying on getClientRects, which is empty in
+ * jsdom tests) is not enough.
+ */
+function isRendered(el: HTMLElement): boolean {
+  if (typeof el.checkVisibility === "function") {
+    return el.checkVisibility();
+  }
+  let node: HTMLElement | null = el;
+  while (node) {
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    node = node.parentElement;
+  }
+  return true;
+}
 
 function createNavEngine(): NavEngine {
   const items = new Map<string, FocusableRegistration>();
@@ -50,6 +73,7 @@ function createNavEngine(): NavEngine {
   let history: string[] = [];
   let screenScope: string | null = null;
   let listener: FocusListener | null = null;
+  const lastByScreen = new Map<string, string>();
 
   function notify(): void {
     if (!listener) return;
@@ -63,21 +87,35 @@ function createNavEngine(): NavEngine {
       if (item.disabled) continue;
       if (screenScope && item.screen !== screenScope) continue;
       if (!item.el.isConnected) continue;
-      // skip elements that are effectively invisible
-      const style = window.getComputedStyle(item.el);
-      if (style.display === "none" || style.visibility === "hidden") continue;
+      if (!isRendered(item.el)) continue;
       out.push(item);
     }
     return out;
   }
 
-  function rectOf(el: HTMLElement): DOMRect {
-    return el.getBoundingClientRect();
+  // Rects are cached between layout invalidations (resize/scroll/register) so
+  // each D-pad move avoids a full batched layout read of every candidate.
+  let rectCache = new WeakMap<HTMLElement, DOMRect>();
+  function invalidateRects(): void {
+    rectCache = new WeakMap<HTMLElement, DOMRect>();
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("resize", invalidateRects, { passive: true });
+    window.addEventListener("scroll", invalidateRects, { passive: true, capture: true });
   }
 
-  function focus(item: FocusableRegistration, pushHistory: boolean): boolean {
+  function rectOf(el: HTMLElement): DOMRect {
+    const cached = rectCache.get(el);
+    if (cached) return cached;
+    const rect = el.getBoundingClientRect();
+    rectCache.set(el, rect);
+    return rect;
+  }
+
+  function focus(item: FocusableRegistration, pushHistory: boolean, remember = true): boolean {
     const prev = focusedId;
     focusedId = item.id;
+    if (remember) lastByScreen.set(item.screen, item.id);
     if (pushHistory && prev && prev !== item.id) {
       history.push(prev);
       if (history.length > 64) history.shift();
@@ -87,10 +125,10 @@ function createNavEngine(): NavEngine {
     return true;
   }
 
-  function focusById(id: string, opts?: { pushHistory?: boolean }): boolean {
+  function focusById(id: string, opts?: { pushHistory?: boolean; remember?: boolean }): boolean {
     const item = items.get(id);
-    if (!item || item.disabled || !item.el.isConnected) return false;
-    return focus(item, opts?.pushHistory ?? true);
+    if (!item || item.disabled || !item.el.isConnected || !isRendered(item.el)) return false;
+    return focus(item, opts?.pushHistory ?? true, opts?.remember ?? true);
   }
 
   function move(direction: Direction): boolean {
@@ -154,8 +192,11 @@ function createNavEngine(): NavEngine {
   return {
     register(item) {
       items.set(item.id, item);
+      rectCache.delete(item.el);
     },
     unregister(id) {
+      const item = items.get(id);
+      if (item) rectCache.delete(item.el);
       items.delete(id);
     },
     setDisabled(id, disabled) {
@@ -183,6 +224,10 @@ function createNavEngine(): NavEngine {
       }
     },
     activeScreen: () => screenScope,
+    remembered: (screen) => lastByScreen.get(screen) ?? null,
+    forgetScreen(screen) {
+      lastByScreen.delete(screen);
+    },
     setListener(fn) {
       listener = fn;
     },

@@ -2,23 +2,27 @@ import { useEffect } from "react";
 import { nav } from "../lib/spatialNav";
 
 /**
- * Restores focus (and, via browser scroll anchoring of the focused element,
- * approximate scroll position) when a screen mounts. Call once per screen
- * with a preferred default focus id for the first visit.
+ * Restores focus when a screen becomes active: first choice is the last
+ * focused element remembered for THIS screen (even if the user visited other
+ * screens since), otherwise the provided default. Call once per screen.
+ *
+ * `active` lets kept-alive screens (hidden via [hidden]) restore when they
+ * are shown again without remounting.
  */
-export function useFocusRestore(screen: string, defaultFocusId: string | null): void {
+export function useFocusRestore(
+  screen: string,
+  defaultFocusId: string | null,
+  active = true
+): void {
   useEffect(() => {
+    if (!active) return;
     nav.scopeScreen(screen);
-    const current = nav.current();
-    const el = nav.currentElement();
-    if (!current || !el || !el.isConnected) {
-      if (defaultFocusId) {
-        nav.focus(defaultFocusId, { pushHistory: false });
-      }
-    } else {
-      // Re-focus the previous element to restore scroll position.
-      nav.focus(current, { pushHistory: false });
+    const rememberedId = nav.remembered(screen);
+    if (rememberedId && nav.focus(rememberedId, { pushHistory: false })) {
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen]);
+    if (defaultFocusId) {
+      nav.focus(defaultFocusId, { pushHistory: false });
+    }
+  }, [screen, active, defaultFocusId]);
 }

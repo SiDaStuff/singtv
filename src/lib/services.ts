@@ -49,6 +49,10 @@ export interface EmbedParams {
   t?: number;
   autoplay?: boolean;
   color?: string;
+  /** Subtitle language code (keepfast `sub`). */
+  sub?: string;
+  /** Auto-advance to the next episode when one ends. */
+  autonext?: boolean;
 }
 
 // ---------------------------------------------------------------- settings
@@ -159,6 +163,11 @@ export function buildServiceEmbedUrl(
     if (params.t != null && params.t > 0) url.searchParams.set("t", String(Math.floor(params.t)));
     if (params.autoplay != null) url.searchParams.set("autoplay", params.autoplay ? "1" : "0");
     if (params.color) url.searchParams.set("color", params.color.replace(/^#/, ""));
+    if (params.sub) url.searchParams.set("sub", params.sub);
+    if (source.kind === "series" && params.autonext != null) {
+      if (params.autonext) url.searchParams.set("autonext", "");
+      else url.searchParams.delete("autonext");
+    }
   } else {
     // vidfast: /movie/{id}?autoPlay=true&startAt=…&theme=…
     //          /tv/{id}/{s}/{e}?autoPlay=true&nextButton=true&autoNext=true…
@@ -172,9 +181,9 @@ export function buildServiceEmbedUrl(
       }
       url.pathname += `tv/${id}/${source.season}/${source.episode}`;
       url.searchParams.set("nextButton", "true");
-      url.searchParams.set("autoNext", "true");
+      url.searchParams.set("autoNext", params.autonext === false ? "false" : "true");
     }
-    url.searchParams.set("autoPlay", "true");
+    url.searchParams.set("autoPlay", params.autoplay === false ? "false" : "true");
     if (params.t != null && params.t > 0) url.searchParams.set("startAt", String(Math.floor(params.t)));
     if (params.color) url.searchParams.set("theme", params.color.replace(/^#/, ""));
   }
@@ -186,6 +195,35 @@ export function buildServiceEmbedUrl(
 
 export type PlayerCommand = "play" | "pause" | "seek" | "volume" | "mute" | "getStatus";
 
+/**
+ * Target origin for postMessage: the origin of the iframe's current src when
+ * it is an allowed embed origin, otherwise the service's own base URL origin.
+ * Never "*".
+ */
+export function commandTargetOrigin(
+  service: PlayService,
+  frame: HTMLIFrameElement | null
+): string | null {
+  const allowed = playerOrigins(service);
+  if (allowed.length === 0) return null;
+  const src = frame?.src;
+  if (src) {
+    try {
+      const origin = new URL(src).origin;
+      if (allowed.includes(origin)) return origin;
+    } catch {
+      /* fall through */
+    }
+  }
+  try {
+    const origin = new URL(service.baseUrl).origin;
+    if (allowed.includes(origin)) return origin;
+  } catch {
+    /* fall through */
+  }
+  return allowed[0] ?? null;
+}
+
 /** Send a command to the embed in the shape its provider expects. */
 export function sendPlayerCommand(
   service: PlayService,
@@ -194,8 +232,10 @@ export function sendPlayerCommand(
   value?: number | boolean
 ): void {
   if (!frame?.contentWindow) return;
+  const targetOrigin = commandTargetOrigin(service, frame);
+  if (!targetOrigin) return;
   if (service.type === "keepfast") {
-    frame.contentWindow.postMessage({ type: "KF_CMD", cmd, value }, "*");
+    frame.contentWindow.postMessage({ type: "KF_CMD", cmd, value }, targetOrigin);
     return;
   }
   // vidfast: {command, time?|level?|muted?}. `play` may carry a resume
@@ -205,12 +245,12 @@ export function sendPlayerCommand(
   else if (cmd === "volume") payload.level = value;
   else if (cmd === "mute") payload.muted = value;
   else if (cmd === "play" && typeof value === "number") payload.time = value;
-  frame.contentWindow.postMessage(payload, "*");
+  frame.contentWindow.postMessage(payload, targetOrigin);
   // vidfast doesn't echo play/pause events back reliably — ask for a
   // status snapshot so the overlay reflects the real player state.
   if (cmd !== "getStatus") {
     window.setTimeout(() => {
-      frame.contentWindow?.postMessage({ command: "getStatus" }, "*");
+      frame.contentWindow?.postMessage({ command: "getStatus" }, targetOrigin);
     }, 150);
   }
 }
@@ -247,7 +287,10 @@ export function parseServicePlayerMessage(
   service: PlayService,
   event: MessageEvent
 ): { type: string; data: { event?: string; currentTime?: number; duration?: number } } | null {
-  if (event.origin && !playerOrigins(service).includes(event.origin)) return null;
+  // Require a known embed origin: messages with an empty/opaque origin (e.g.
+  // sandboxed frames or synthetic events) are never trusted.
+  const origin = event.origin;
+  if (!origin || !playerOrigins(service).includes(origin)) return null;
   const raw = event.data as { type?: unknown; data?: unknown } | null;
   if (!raw || typeof raw !== "object") return null;
   if (raw.type !== "PLAYER_EVENT" && raw.type !== "MEDIA_DATA") return null;

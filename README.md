@@ -1,133 +1,129 @@
-# Sing TV (Vega OS)
+# Sing TV (Fire TV / Android)
 
-Sing TV is a minimal movie and TV discovery app for **Amazon Vega OS** (Fire TV Stick devices running OS 2.0), built as a thin React Native shell that hosts the existing **React + TypeScript + Vite** web frontend inside the **Vega WebView** (`@amazon-devices/webview`, Chromium-based). App ID `com.singtv.app`. Discovery only — no playback or streaming.
+Sing TV is a movie, TV and live-sports app for **Amazon Fire TV** (Fire OS 7/8, Android 9+), built as a thin native Android WebView shell hosting a shared **React + TypeScript + Vite** frontend. App ID `com.singtv.app`, single-source version from `package.json`.
 
 ## Architecture
 
 ```
-src/               The shared web frontend (all app logic lives here)
-  lib/spatialNav.ts    Deterministic D-pad focus engine (stable ids, history, back)
-  lib/omdb.ts          OMDb data service (search s/page, details i&plot=full)
-  lib/embed.ts         keepfast.st embed URL builder + player message/scrubber logic
-  lib/progress.ts      Continue-watching persistence (localStorage 'progress')
-  lib/platform.ts      Tiny platform adapter (Vega WebView detection)
-  components/PlayerScreen.tsx  Fullscreen player + D-pad overlay + episode picker
-vega/              The Vega OS shell
-  index.js             RN entry point
-  src/App.tsx          WebView host (loads file:///pkg/assets/index.html)
-  manifest.toml        Vega manifest (package id, webview module, keyboard service)
-  assets/              Copied from ../dist by scripts/package-vega.mjs (gitignored)
-scripts/package-vega.mjs  Stages the web build into vega/assets
+src/                    Shared web frontend (all app logic lives here)
+  lib/spatialNav.ts     Deterministic D-pad focus engine (stable ids, history,
+                        remembered focus, cached rects)
+  lib/keys.ts           Shared Back / Activate / text-field helpers
+  lib/omdb.ts           OMDb metadata service (+ optional proxy mode, filters, caches)
+  lib/tmdb.ts           Optional TMDB discovery rows and details
+  lib/embed.ts          keepfast/vidfast embed URLs + player message state machine
+  lib/services.ts       Play-service switching + origin-checked postMessage commands
+  lib/progress.ts       Continue Watching store (localStorage 'progress')
+  lib/prefs.ts          Playback/accessibility prefs (autoplay, subtitles, reduced motion)
+  lib/searchRecents.ts  Recent search queries
+  lib/platform.ts       Host-shell adapter (window.AndroidShell bridge)
+  components/           Home, Search, Details, Player, Sports, Settings, ErrorBoundary
+android/                Native Fire TV Android app (Gradle/Java WebView shell)
+  app/src/main/java/com/singtv/app/MainActivity.java
+                        WebView host, remote-key bridge, fullscreen ChromeClient,
+                        window.AndroidShell (dismissKeyboard/showKeyboard/reload)
+  app/src/main/assets/  Staged web build (gitignored, from scripts/package-android.mjs)
+scripts/package-android.mjs  Copies dist/ into android/app/src/main/assets/
+server/omdb-proxy/      Tiny dependency-free Node proxy so the OMDb key stays server-side
 ```
 
-The frontend is the single source of truth: the same components, styling, state, data models and spatial-navigation engine run in the browser and inside the Vega WebView. The shell is ~50 lines.
+The frontend is the single source of truth: the same components, styling, state and spatial-navigation engine run in the browser and inside the Android WebView.
 
-## How the .vpkg bundles the web app
+### How the APK hosts the web app
 
-`npm run build` produces `dist/` (relative asset paths, `base: "./"`). `node scripts/package-vega.mjs` copies it into `vega/assets/`. `react-native build-vega` then packages the RN shell plus `assets/` into the `.vpkg`; the WebView loads `file:///pkg/assets/index.html` — **no dev server, no network dependency for the app itself** (only OMDb calls go out over HTTPS).
+`npm run build` produces `dist/` (relative asset paths, `base: "./"`). `node scripts/package-android.mjs` copies it into `android/app/src/main/assets/`. `MainActivity` serves those files through `WebViewAssetLoader` at `https://appassets.androidplatform.net/assets/index.html` — **no dev server and no network dependency for the app itself** (only metadata, sports API and embeds go out over HTTPS).
+
+- Remote D-pad/Enter/Back are consumed in `MainActivity.dispatchKeyEvent` and forwarded to the web app as `keydown` events (Back => keyCode 27 / Escape). Media Play-Pause / Next keys become `singtv:mediaplaypause` / `singtv:medianext` CustomEvents handled by the player.
+- Top-level navigation away from the asset host is blocked; cleartext HTTP is disabled (`usesCleartextTraffic="false"`).
+- HTML5 fullscreen from embeds is handled by `WebChromeClient` (custom view); Back leaves fullscreen first.
+- `window.AndroidShell` exposes `dismissKeyboard()`, `showKeyboard()` (system soft keyboard for native text entry) and `reload()`.
 
 ## Prerequisites
 
-- **Frontend / browser:** Node.js 20+.
-- **Vega builds and device runs:** the Vega SDK toolchain, which Amazon supports on **macOS and Linux** (Windows is not a supported host). On an Ubuntu VM:
-
-  ```bash
-  curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh | bash && source ~/vega/env
-  vega --version        # verify CLI + active SDK
-  ```
-
-  The SDK ships React Native 0.83 tooling; the shell pins `@amazon-devices/webview ^4.0.2` per the Vega 2.0 WebView docs. Run `vega project doctor` inside `vega/` after `npm install` to validate version compatibility against your installed SDK.
+- **Frontend:** Node.js 20+.
+- **Android APK:** JDK 17+ (Java 21 works), Android SDK with platform `android-35` and build-tools `36.0.0`, and `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) pointing at it. The Gradle wrapper (Gradle 8.9, AGP 8.7.3) is checked in.
 
 ## Commands
 
-| Command | What it does | Verified here |
-|---|---|---|
-| `npm install` | Install frontend deps | ✅ |
-| `npm run dev` | Browser preview at http://localhost:1420 (arrows = D-pad, Enter = Select, Esc = Back) | ✅ |
-| `npm run build` | Type-check + production web build (relative base) | ✅ |
-| `npm test` | Vitest: spatial navigation, OMDb parsing, embed builder, player messages, scrubber math, progress store | ✅ 41/41 |
-| `npm run vega:build` | Build web → stage into `vega/assets` → `react-native build-vega` → `.vpkg` | ❌ needs Vega SDK (Linux/macOS) |
-| `npm run vega:run` | `vega run-app <vpkg> com.singtv.app -d VirtualDevice` | ❌ needs Vega SDK + VVD |
+| Command | What it does |
+|---|---|
+| `npm install` | Install frontend deps |
+| `npm run dev` | Browser preview at http://localhost:1420 (arrows = D-pad, Enter = Select, Esc = Back) |
+| `npm run typecheck` | `tsc -b` |
+| `npm run lint` | ESLint over `src/` |
+| `npm test` | Vitest suite (navigation, OMDb, embed/messages, progress, prefs, recents, keys, services, restart combo) |
+| `npm run build` | Type-check + production web build |
+| `npm run android:stage` | Copy `dist/` into Android assets |
+| `npm run android:build` | Web build → stage → `gradlew assembleDebug` → `android/app/build/outputs/apk/debug/app-debug.apk` |
+| `npm run android:release` | Same for an unsigned release APK |
+| `npm run android:install` | `adb install -r` the debug APK |
+| `npm run android:run` | Launch `com.singtv.app/.MainActivity` on the connected device |
 
-### Building and running on the Ubuntu VM
+On Windows use `.\gradlew.bat` inside `android/` if invoking Gradle directly; the npm scripts call the wrapper.
 
-```bash
-# one-time
-curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh | bash && source ~/vega/env
+## Configuration
 
-# every build
-npm install
-npm run vega:build          # produces vega/build/<arch>-debug/singtv_<arch>.vpkg
-vega virtual-device start   # boot the Vega Virtual Device
-npm run vega:run            # install + launch (x86_64 vpkg; use aarch64 vpkg on M-series Macs)
-```
+Copy `.env.example` to `.env` (gitignored) and set what you need:
 
-`armv7` vpkg targets real Fire TV Stick hardware; `vega run-app <vpkg> com.singtv.app -d <deviceSerial>` installs on device.
+| Variable | Purpose |
+|---|---|
+| `VITE_OMDB_API_KEY` | OMDb key embedded in the build (direct mode; extractable from the APK — treat as public) |
+| `VITE_OMDB_PROXY_URL` | URL of an OMDb proxy (e.g. `https://proxy.example.com/omdb`); when set, the key is not sent from the client |
+| `VITE_TMDB_API_KEY` | Optional TMDB key for Trending / Popular discovery rows and richer details |
 
-## Search and OMDb
+Without any OMDb configuration the app runs in **demo mode** (branding, Settings, Sports, and a Search hint explaining what to set). See `server/omdb-proxy/README.md` for running the proxy.
 
-- **An API key is required for search.** Without one, Home shows branding, Settings and Search with an empty-state hint; the Search screen explains how to configure the key.
-- Search submits explicitly (Enter; never per keystroke) over HTTPS with `s` + `page`; details use `i` + `plot=full`; Load more pages results.
-- Press **down/up inside the search field** to leave it and navigate results/Back. Escape dismisses the keyboard, then goes back.
-- Set the key at build time via gitignored `.env`: `VITE_OMDB_API_KEY=...`, or via the `OMDB_API_KEY` repository secret for GitHub Actions builds (see CI below). **A build-time key is extractable** from the JS bundle inside the `.vpkg` — treat it as public; production would use a backend proxy.
-- Errors, HTTP failures, malformed JSON, `N/A` fields, and missing/insecure posters have fallbacks covered by tests. OMDb CORS was verified (`Access-Control-Allow-Origin: *`); the Vega WebView is Chromium and makes the same direct requests.
+## Features
 
-## Playback (keepfast.st embeds)
+### Search
+- Explicit submit only (Enter; never per keystroke), paginated **Load more** with inline error surfacing and retry.
+- **Type** (All / Movies / Series) and **Year** (recent years) filter pills, applied immediately to the active query.
+- **Recent searches** persisted locally (capped, deduped, clearable).
+- D-pad QWERTY **on-screen keyboard** with a one-shot Shift key, plus a **System keyboard** button on Android that opens the Fire TV soft keyboard for the focused input.
+- Back hides the keyboard first, then leaves Search. Search stays mounted behind Details so results/focus survive Back.
 
-- Details shows a primary **▶ Play** action when the item has a playable id (TMDB preferred, OMDb `?imdb=` fallback). For series, a D-pad **season → episode picker** (spatial nav, stable ids) precedes playback; Back from the picker returns to Details.
-- The player is an **always-fullscreen** viewport-hosted iframe (`allow="autoplay; fullscreen; picture-in-picture; encrypted-media"`, `allowfullscreen`). The browser fullscreen API is never called — the player simply fills the viewport.
-- **Overlay** (all controls D-pad focusable via the spatial-nav engine): appears on any key, auto-hides after 3.5 s, re-shows on any key. Back / Play-Pause / scrubber (left/right = ∓10 s with key-repeat) / Mute. Commands go to the embed with `postMessage({type:'KF_CMD',...})`; state syncs from `PLAYER_EVENT` messages. First Back shows the overlay; with the overlay visible, Back exits to Details with focus restored.
-- **Continue watching:** `MEDIA_DATA` and a fallback `PLAYER_EVENT` tracker persist to localStorage under `progress` (`{id,type,title,watched,duration,last_updated}`), including an episode identity for series. Partially watched titles show in a **Continue Watching** row on Home (and a Progress line on Details); resuming opens the embed with `?t=<watched>`.
-- States: spinner while the frame loads; clean error state with Back if the embed fails.
+### Playback
+- Details shows **Play/Resume** when the item has a playable id (TMDB preferred, OMDb `?imdb=` fallback). For series a D-pad season/episode picker precedes playback; Back returns to Details.
+- Player is a fullscreen iframe (no reliance on browser fullscreen for the player itself). Overlay controls are D-pad focusable: Back / Play-Pause / Mute / scrubber (∓10 s) / Next Episode (series).
+- Commands use `postMessage` with the **player's exact origin** (never `"*"`); incoming player messages must come from a known non-empty origin.
+- Prefs from Settings flow into the embed: subtitle language and autoplay-next (`autonext` handled by the app; when off, an overlay offers Next Episode at the end).
+- Robust states: 15 s load timeout with Retry/Back, missing-id and unavailable states with focus restored, error actions reachable by remote.
+- Progress writes are throttled (8 s trailing) and flushed on pause/seek/exit/ended/unmount; finished items are marked `completed` and hidden from Continue Watching.
+- Hardware media keys: Play/Pause toggles playback, Next advances episodes.
+- **Continue Watching** on Home shows poster cards with progress bars and a focusable remove button; selecting one resumes directly. Per-episode keys `{itemId}:s{N}e{N}` keep each episode's position.
 
-## Play services (settings screen)
+### Live sports
+- Category pills, searchable list of live events, fullscreen embed playback with source switching.
+- Fetches are cached briefly, use an `AbortController` + 10 s timeout, and retry in place (no page reload). Back leaves playback first; D-pad focus is confined to the player overlay while watching.
 
-The embed provider is switchable **in the app**: Home → ⚙ Settings → Play service → Enter activates KeepFast or VidFast. The choice persists in localStorage (`singtv:service-config`) and applies immediately and on every future launch. Built-in providers:
-- **KeepFast** — `/movie/{tmdbId}|?imdb=` · `/tv/{tmdbId}/{s}/{e}|?imdb=&season=&episode=`, resume via `t`, commands `{type:'KF_CMD'}`
-- **VidFast** — `/movie/{id}?autoPlay=true` · `/tv/{id}/{s}/{e}?nextButton=true&autoNext=true`, resume via `startAt`, theme mint, commands `{command, time|level|muted}`
+### Settings
+- Play service switch (KeepFast / VidFast), persisted immediately.
+- Playback & accessibility: Autoplay next episode, subtitle language, Reduce motion (applies `.reduce-motion`; OS `prefers-reduced-motion` is also honored).
+- Data: Clear Continue Watching; Reload app (uses the Android shell reload when available).
+- About & diagnostics: version (`__APP_VERSION__` from `package.json`), runtime, metadata API mode (proxy/direct/none), TMDB status, Continue Watching count.
 
-Both report `PLAYER_EVENT`/`MEDIA_DATA`; progress tracking and the D-pad overlay work identically with either.
+### Resilience
+- Top-level `ErrorBoundary` with a Reload action.
+- Offline banner driven by `online`/`offline` events.
+- Hidden kept-alive screens use `[hidden]`; spatial nav skips hidden elements and remembers per-screen focus.
+- Spatial nav caches element rects between resize/scroll/registration invalidations.
+- Shared key helpers (`isBackKey`, `isActivateKey`, `isTextField`) keep Back/Enter behavior consistent across the global handler, Player and Sports.
 
-## TV shows
+## Verification
 
-- The episode picker's season count comes from OMDb `totalSeasons` (fallback 1 when absent); each season's episode list (with titles, fallback "Episode N") is fetched from OMDb's season endpoint (`i=ID&Season=N`) and cached in memory for the session. Unknown seasons resolve to an empty row with an "unavailable" note, not an error.
-- Progress is keyed **per episode** (`{itemId}:s{N}e{N}`), so each episode of a show keeps its own position; Continue Watching labels series as "Show title / S1E3 — 20 min left" and resumes that episode with its own `?t=`.
-- Back chain: Player → Details → Home (the picker sits between Details and the Player and Back from it returns to Details).
+**Verified in repo (TypeScript + Vitest + lint + builds):**
+- `npx tsc -b` clean, `npm run lint` clean, `npm test` passing (12 test files, 123 tests).
+- `npm run build` and the Fire TV debug APK build (`gradlew assembleDebug`) succeed locally. APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
+- Browser checks cover navigation, search states, details/player logic, and pure helpers for embeds, progress, prefs, recents, keys and origin security.
 
-## Vega specifics (why the shell is thin)
-
-- D-pad arrows (keyCodes 37–40), Enter (13) are delivered to web content by default; Back (27) reaches the web app because the shell sets `allowSystemKeyEvents={true}` — the frontend's Escape handling therefore works identically on-device and in-browser.
-- `hasTVPreferredFocus={true}` gives the WebView initial focus so the first arrow key press navigates the web UI.
-- Spatial navigation is implemented in the web layer (`src/lib/spatialNav.ts`); Vega's native spatial nav is not used, avoiding any double-handling.
-- Manifest declares the Kepler WebView module and the input-method (soft keyboard) service; cleartext HTTP is blocked by default (WebView 4.0.2+), and the app only talks HTTPS to OMDb.
-
-## Vega device testing checklist
-
-Manual verification required on a physical Fire TV Stick 4K Select (OS 2.0) — none of this is covered by browser testing:
-
-1. **Autoplay starts** — open a search result, confirm playback begins without pressing anything (shell sets `mediaPlaybackRequiresUserAction={false}`; embed carries `autoplay=1` + the `allow` attribute).
-2. **D-pad reveals overlay** — press any arrow while playing; the overlay must appear, then auto-hide after ~3.5 s.
-3. **Focus moves** — arrows move focus Back → Play/Pause → Scrubber → Mute; Enter on Play/Pause toggles playback.
-4. **Left/right seeks** — with the scrubber focused, left/right seek ∓10 s and the time labels update (key-repeat held down).
-5. **Back exits** — with the overlay hidden, Back shows it; with it visible, Back exits to Details with focus restored. (Back must be delivered as keyCode 27 to web content — `allowSystemKeyEvents={true}`; the WebView consumes Back regardless, so exit must run in web JS.)
-6. **Continue watching persists** — watch ≥30 s, exit, restart the app; the Continue Watching row shows the title and resume passes `?t=<watched>`.
-7. **Overlay keeps focus** — click into the video / let the embed autofocus; focus must snap back to the overlay controls (Play/Pause) within ~1 s, so the remote never gets lost inside the embed.
-8. **Restart combo** — press Enter ×3 then Back ×3 (each phase within 4 s, no arrow keys in between): the app reloads to the splash screen. Any arrow press cancels the sequence.
-
-## What is verified vs pending
-
-**Verified in this repo (browser, Chromium desktop):**
-- Type-check clean, **57/57 vitest tests** (spatial nav, OMDb parsing + season endpoint, embed URL builder, player message handling, scrubber math, progress store + per-episode keying, season-count logic, episode labels), production build with relative paths.
-- Playwright end-to-end with screenshots at 1280×720: Home (hero zone + real poster images, `naturalWidth > 0` asserted on all 3), Details (movie AND series layouts), episode picker driven by OMDb `totalSeasons` (5 season rows for Breaking Bad, 62 titled episode pills, first episode "Pilot"), Player overlay (play/pause state, scrubber fill, times), Back chain Player → Details → Home, Continue Watching with per-episode keys and `?t=` resume, search states.
-
-**Pending — blocked without the Vega SDK / device:**
-- The `.vpkg` build itself (`npm run vega:build`) — requires the Vega SDK on macOS/Linux.
-- On-device verification: keepfast embed autoplay inside the Vega WebView, D-pad/Back key delivery, overlay timing, soft keyboard, real streaming, and CDN reachability of poster images from the device network. See the checklist above. Nothing here claims device testing.
+**Pending — requires a physical Fire TV / ADB device:**
+- On-device verification is blocked here (no `adb` device attached): remote key mapping, system soft keyboard behavior, keepfast/vidfast autoplay and postMessage inside the Android WebView, HTML5 fullscreen custom-view Back handling, streaming/CDN reachability from the device network, and 10-foot UI legibility.
+- Integration/device checklist: D-pad navigation across all screens; Enter activation; Back chain Player → Details → Home and Sports player → Sports; system keyboard search submit; overlay reveal/hide/seek/mute; Next Episode and episodechange auto-advance; subtitle + autoplay prefs; Continue Watching remove/clear and resume; Clear Continue Watching in Settings; Reload app; network loss/recovery; hardware Play/Pause and Next keys.
 
 ## CI
 
-`.github/workflows/vega.yml` runs frontend build + tests on every push/PR, then builds the `.vpkg` on `ubuntu-latest` after installing the Vega SDK (run with `NONINTERACTIVE=true` and piped default answers so the installer doesn't hang on prompts in CI), uploading **Sing-TV-vpkg**.
-
-**OMDb key in CI:** add a repository secret named `OMDB_API_KEY` (GitHub repo → Settings → Secrets and variables → Actions → New repository secret) with your key from [omdbapi.com/apikey.aspx](https://www.omdbapi.com/apikey.aspx). The workflow passes it to both builds as `VITE_OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}`, so pushed builds have working search. On fork pull requests secrets are unavailable and the build falls back to an empty key (search returns nothing, app still runs). As with any build-time key, it is extractable from the shipped bundle — treat it as public; a production app would proxy through a backend.
+`.github/workflows/android.yml` runs two jobs:
+1. **Frontend checks and tests** — `npm ci`, `npm run build`, `npm test` with optional `OMDB_API_KEY` / `TMDB_API_KEY` secrets and `OMDB_PROXY_URL` variable.
+2. **Fire TV APK** — installs JDK 17 and Android SDK packages (`platforms;android-35`, `build-tools;36.0.0`), builds the web app, stages assets, runs `./gradlew assembleDebug`, and uploads the debug APK as the **Sing-TV-apk** artifact.
 
 Commits are not pushed by this project's automation — push `main` yourself to trigger a run.

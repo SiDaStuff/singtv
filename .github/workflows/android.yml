@@ -1,0 +1,66 @@
+name: Sing TV checks and Fire TV APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  frontend:
+    name: Frontend checks and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # OMDb key comes from the repository secret OMDB_API_KEY (or point
+      # VITE_OMDB_PROXY_URL at the worker in server/omdb-proxy to keep the key
+      # server-side). On fork PRs the secret is unavailable: build falls back
+      # to an empty key and the app runs in demo mode.
+      - run: npm run build
+        env:
+          VITE_OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          VITE_OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
+      - run: npm test
+
+  apk:
+    name: Fire TV APK
+    needs: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;36.0.0"
+      - run: npm ci
+      - name: Build web frontend
+        env:
+          VITE_OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
+          VITE_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          VITE_OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
+        run: npm run build
+      - name: Stage Android assets
+        run: node scripts/package-android.mjs
+      - name: Build debug APK
+        run: |
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleDebug --no-daemon
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sing-TV-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

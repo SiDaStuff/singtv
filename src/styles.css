@@ -1156,3 +1156,270 @@ body {
 .card, .cw-card { border-radius: var(--radius-md); }
 .search-box { background: var(--panel); border: 1px solid var(--panel-border); }
 .sports-player-overlay { background: linear-gradient(180deg, transparent 0, transparent 72%, rgba(15,17,21,.92)); }
+
+/* ================================================
+   Android shell / keep-alive layout & resilience
+   ================================================ */
+
+[hidden] { display: none !important; }
+
+.screen-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-shell > .screen,
+.screen-slot > .screen {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.offline-banner {
+  flex-shrink: 0;
+  margin: 0 -3vw;
+  padding: 6px 12px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffd48a;
+  background: #3a2a12;
+  border-bottom: 1px solid #6b4a17;
+}
+
+.crash-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6vw;
+  background: var(--bg);
+}
+
+.crash-screen .status-block {
+  margin: 0;
+  padding: 32px;
+}
+
+.crash-detail {
+  font-family: ui-monospace, Consolas, monospace;
+  opacity: 0.7;
+  word-break: break-word;
+}
+
+.body-sm { font-size: 14px; line-height: 1.45; }
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn-primary.is-focused {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--accent-ink);
+}
+
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+}
+
+/* Continue Watching remove button */
+.cw-item {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.cw-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 14px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid var(--panel-border);
+}
+
+.cw-remove.is-focused {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Discovery rows */
+.discovery-rows {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  padding-top: 8px;
+  scrollbar-width: none;
+}
+
+.discovery-rows::-webkit-scrollbar { display: none; }
+
+.discovery-loading {
+  padding: 20px 4px;
+  font-size: 14px;
+}
+
+/* Search filters & recents */
+.search-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.search-filters {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 2px 4px;
+}
+
+.search-filters .btn {
+  font-size: 13px;
+  padding: 6px 12px;
+}
+
+.filter-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-left: 4px;
+}
+
+.recent-searches {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.recent-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.recent-chip { display: inline-flex; }
+
+.load-more-error {
+  text-align: center;
+  padding: 4px 0;
+  color: #ffb4a8;
+}
+
+/* Keyboard bits */
+.kb-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kb-closed {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kb-key.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Settings additions */
+.settings-body {
+  overflow-y: auto;
+  padding-right: 8px;
+  scrollbar-width: none;
+}
+
+.settings-body::-webkit-scrollbar { display: none; }
+
+.settings-option.active {
+  border-color: var(--accent);
+  background: rgba(10, 132, 255, 0.1);
+}
+
+.settings-diagnostics {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 20px;
+  font-size: 15px;
+}
+
+.settings-diagnostics dt { color: var(--muted); }
+.settings-diagnostics dd { color: var(--text); }
+
+/* Sports: single full-width list and clean two-column event rows */
+.sports-layout {
+  display: flex;
+  flex-direction: column;
+}
+
+.sports-list {
+  flex: 1;
+  max-height: none;
+}
+
+.sports-event {
+  grid-template-columns: 1fr auto;
+}
+
+.sports-event > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sports-event.is-focused {
+  background: var(--panel-hover);
+  box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.3);
+}
+
+/* Reduced motion: user preference class or OS setting */
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -27,6 +27,12 @@ export interface ProgressRecord {
   /** Episode identity for series, when known. */
   season?: number;
   episode?: number;
+  /** Artwork / metadata for the Continue Watching card + direct resume. */
+  posterUrl?: string | null;
+  year?: string | null;
+  tmdbId?: number | null;
+  /** True once the item reached its end (hidden from Continue Watching). */
+  completed?: boolean;
 }
 
 function safeParse(json: string | null): unknown {
@@ -68,12 +74,45 @@ export function getProgress(id: string): ProgressRecord | undefined {
   return loadProgress().find((r) => r.id === id);
 }
 
+/**
+ * Latest progress record for a title, including per-episode series records
+ * (ids like "{itemId}:s1e3"). Returns undefined for completed-only history.
+ */
+export function getTitleProgress(itemId: string): ProgressRecord | undefined {
+  return loadProgress()
+    .filter((r) => (r.id === itemId || r.id.startsWith(`${itemId}:s`)) && !r.completed)
+    .sort((a, b) => b.last_updated - a.last_updated)[0];
+}
+
+/** Remove a single record (e.g. "Remove from Continue Watching"). */
+export function removeProgress(id: string): void {
+  saveProgress(loadProgress().filter((r) => r.id !== id));
+}
+
+/** Remove every progress record (Settings → Clear Continue Watching). */
+export function clearProgress(): void {
+  saveProgress([]);
+}
+
 /** Records worth showing in a Continue Watching row (partially watched). */
 export function continueWatching(): ProgressRecord[] {
   return loadProgress()
-    .filter((r) => r.watched > 30 && (r.duration == null || r.watched < r.duration * 0.97))
+    .filter(
+      (r) =>
+        !r.completed &&
+        r.watched > 30 &&
+        (r.duration == null || r.watched < r.duration * 0.97)
+    )
     .sort((a, b) => b.last_updated - a.last_updated)
     .slice(0, 10);
+}
+
+/** "S2E4" badge from a record, when it carries episode identity. */
+export function episodeBadge(record: ProgressRecord): string | null {
+  if (record.season != null && record.episode != null) {
+    return `S${record.season}E${record.episode}`;
+  }
+  return null;
 }
 
 /** Short human label for a Continue Watching card ("42 min left", "18 min in"). */
@@ -133,4 +172,16 @@ export function fromMediaData(
     duration: Number.isFinite(duration) && duration > 0 ? duration : null,
     last_updated: Date.now(),
   };
+}
+
+/** Upsert using a metadata-preserving merge (keeps poster/year/tmdbId). */
+export function upsertProgressWithMeta(record: ProgressRecord): void {
+  const existing = getProgress(record.id);
+  upsertProgress({
+    ...existing,
+    ...record,
+    posterUrl: record.posterUrl ?? existing?.posterUrl ?? null,
+    year: record.year ?? existing?.year ?? null,
+    tmdbId: record.tmdbId ?? existing?.tmdbId ?? null,
+  });
 }

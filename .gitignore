@@ -1,10 +1,13 @@
 node_modules/
 dist/
-vega/assets/
-vega/build/
-vega/node_modules/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/
 .idea/
 *.iml
 .env
 .env.*
-tsconfig.tsbuildinfo/
+!.env.example
+tsconfig.tsbuildinfo

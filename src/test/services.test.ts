@@ -6,6 +6,7 @@ import {
   saveServiceConfig,
   setActiveService,
   sendPlayerCommand,
+  parseServicePlayerMessage,
   playerOrigins,
   VIDFAST_ORIGINS,
   __resetConfigForTests,
@@ -126,7 +127,11 @@ describe("vidfast player protocol", () => {
     const post = vi.fn();
     const frame = { contentWindow: { postMessage: post } } as unknown as HTMLIFrameElement;
     sendPlayerCommand(keepfast, frame, "seek", 30);
-    expect(post).toHaveBeenCalledWith({ type: "KF_CMD", cmd: "seek", value: 30 }, "*");
+    expect(post).toHaveBeenCalledWith({ type: "KF_CMD", cmd: "seek", value: 30 }, "https://keepfast.st");
+  });
+
+  it("rejects player messages with empty origin", () => {
+    expect(parseServicePlayerMessage(keepfast, { origin: "", data: { type: "PLAYER_EVENT", data: { event: "play" } } } as MessageEvent)).toBeNull();
   });
 });
 

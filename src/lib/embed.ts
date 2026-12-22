@@ -101,6 +101,35 @@ export type PlayerEventName =
   | "episodechange"
   | "playerstatus";
 
+/**
+ * Next episode coordinates for a series. When lastEpisodeInSeason is known,
+ * rolls over to S(N+1)E1 at the end; otherwise increments the episode number
+ * in the same season.
+ */
+export function nextEpisode(
+  season: number,
+  episode: number,
+  lastEpisodeInSeason?: number
+): { season: number; episode: number } {
+  if (lastEpisodeInSeason != null && episode >= lastEpisodeInSeason) {
+    return { season: season + 1, episode: 1 };
+  }
+  return { season, episode: episode + 1 };
+}
+
+/** True when the payload's event name is one we understand. */
+export function isPlayerEventName(value: string): value is PlayerEventName {
+  return (
+    value === "play" ||
+    value === "pause" ||
+    value === "seeked" ||
+    value === "ended" ||
+    value === "timeupdate" ||
+    value === "episodechange" ||
+    value === "playerstatus"
+  );
+}
+
 export interface PlayerEventData {
   event: PlayerEventName;
   currentTime: number;
@@ -109,24 +138,29 @@ export interface PlayerEventData {
   playing?: boolean;
   muted?: boolean;
   volume?: number;
+  buffering?: boolean;
 }
 
 export interface PlayerState {
   playing: boolean;
   currentTime: number;
   duration: number;
+  muted?: boolean;
+  volume?: number;
+  buffering?: boolean;
 }
 
 /** Apply one PLAYER_EVENT payload to player state (pure; tested). */
 export function applyPlayerEvent(state: PlayerState, data: PlayerEventData): PlayerState {
   const next: PlayerState = {
-    playing: state.playing,
+    ...state,
     currentTime: Number.isFinite(data.currentTime) ? data.currentTime : state.currentTime,
     duration: Number.isFinite(data.duration) && data.duration > 0 ? data.duration : state.duration,
   };
   switch (data.event) {
     case "play":
       next.playing = true;
+      next.buffering = false;
       break;
     case "pause":
       next.playing = false;
@@ -137,13 +171,23 @@ export function applyPlayerEvent(state: PlayerState, data: PlayerEventData): Pla
       break;
     case "playerstatus":
       // vidfast's getStatus response: full snapshot {currentTime, duration,
-      // playing, muted, volume}. The playing flag arrives in the payload
-      // itself, not as a separate event.
+      // playing, muted, volume}. The flags arrive in the payload itself, not
+      // as separate events.
       if (typeof data.playing === "boolean") next.playing = data.playing;
+      if (typeof data.muted === "boolean") next.muted = data.muted;
+      if (typeof data.volume === "number" && Number.isFinite(data.volume)) next.volume = data.volume;
+      if (typeof data.buffering === "boolean") next.buffering = data.buffering;
+      break;
+    case "episodechange":
+      // The embed advanced to the next episode on its own: reset timing so
+      // progress is tracked from the start of the new episode.
+      next.currentTime = 0;
+      next.duration = 0;
+      next.buffering = true;
       break;
     case "seeked":
     case "timeupdate":
-    case "episodechange":
+      next.buffering = false;
       break;
   }
   return next;

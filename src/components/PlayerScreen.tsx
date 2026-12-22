@@ -1,16 +1,19 @@
 /**
- * Player screen: keepfast.st embed, always-fullscreen, D-pad overlay.
+ * Player screen: service embed (keepfast/vidfast), always-fullscreen, D-pad
+ * overlay.
  *
  * Route args: kind = "movie" | "tv", id = item id (omdb:tt…).
  * For tv: a season→episode picker (spatial nav) precedes playback; the
  * season list comes from the item's totalSeasons (OMDb) and each season's
  * episode list (with titles) is fetched from OMDb's season endpoint and
  * cached in memory. Back from the picker returns to Details. During playback
- * Back shows the overlay, then exits. Progress is keyed per-episode.
+ * Back shows the overlay, then exits. Progress is keyed per-episode and
+ * throttled (trailing write + flush on pause/seek/exit/ended/unmount).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusable } from "../hooks/useFocusable";
 import { useFocusRestore } from "../hooks/useFocusRestore";
+import { FocusButton } from "./FocusButton";
 import { nav } from "../lib/spatialNav";
 import { getSeasonEpisodes, type EpisodeInfo } from "../lib/omdb";
 import {
@@ -18,6 +21,8 @@ import {
   advanceSeekStreak,
   clampSeek,
   formatTime,
+  isPlayerEventName,
+  nextEpisode,
   seekStepForStreak,
   SEEK_STREAK_RESET,
   type SeekStreak,
@@ -31,10 +36,19 @@ import {
   parseServicePlayerMessage,
   type PlayService,
 } from "../lib/services";
-import { loadProgress, upsertProgress, progressKey, type ProgressRecord } from "../lib/progress";
+import {
+  loadProgress,
+  upsertProgressWithMeta,
+  progressKey,
+  type ProgressRecord,
+} from "../lib/progress";
+import { loadPrefs } from "../lib/prefs";
+import { isActivateKey, isBackKey, isTextField } from "../lib/keys";
 import type { TitleDetails } from "../lib/models";
 
 const OVERLAY_TIMEOUT_MS = 3500;
+const LOAD_TIMEOUT_MS = 15000;
+const WRITE_THROTTLE_MS = 8000;
 
 export interface PlayTarget {
   item: TitleDetails & { tmdbId?: number | null };
@@ -199,11 +213,13 @@ interface OverlayProps {
   state: PlayerState;
   visible: boolean;
   onTogglePlay: () => void;
-  onSeek: (delta: number) => void;
   onBack: () => void;
+  onToggleMute: () => void;
+  onNextEpisode?: () => void;
+  canNext: boolean;
 }
 
-function Overlay({ state, visible, onTogglePlay, onBack }: OverlayProps) {
+function Overlay({ state, visible, onTogglePlay, onBack, onToggleMute, onNextEpisode, canNext }: OverlayProps) {
   const progress = state.duration > 0 ? state.currentTime / state.duration : 0;
   const remaining = Math.max(0, state.duration - state.currentTime);
   return (
@@ -214,7 +230,7 @@ function Overlay({ state, visible, onTogglePlay, onBack }: OverlayProps) {
       <div className="overlay-bottom">
         <OverlayButton
           focusId="player-playpause"
-        label={state.playing ? "Pause" : "Play"}
+          label={state.playing ? "Pause" : "Play"}
           onClick={onTogglePlay}
           group="player"
         />
@@ -225,14 +241,14 @@ function Overlay({ state, visible, onTogglePlay, onBack }: OverlayProps) {
             <span>-{formatTime(remaining)}</span>
           </div>
         </div>
+        {canNext && onNextEpisode && (
+          <OverlayButton focusId="player-next" label="Next Episode" onClick={onNextEpisode} group="player" />
+        )}
         <OverlayButton
           focusId="player-mute"
-          label="Mute"
-          onClick={() => {
-            /* volume control via KF_CMD handled in host */
-          }}
+          label={state.muted ? "Unmute" : "Mute"}
+          onClick={onToggleMute}
           group="player"
-          command="mute"
         />
       </div>
     </div>
@@ -244,26 +260,18 @@ function OverlayButton({
   label,
   onClick,
   group,
-  command,
 }: {
   focusId: string;
   label: string;
   onClick: () => void;
   group?: string;
-  command?: "mute";
 }) {
   const { ref, focused } = useFocusable({ id: focusId, screen: "player", group });
   return (
     <button
       ref={ref as React.RefCallback<HTMLButtonElement>}
       className={`btn overlay-btn focusable${focused ? " is-focused" : ""}`}
-      onClick={() => {
-        onClick();
-        if (command === "mute") {
-          // handled by host through a custom event; simple approach:
-          window.dispatchEvent(new CustomEvent("singtv:mute"));
-        }
-      }}
+      onClick={() => onClick()}
     >
       {label}
     </button>
@@ -307,29 +315,36 @@ function Scrubber({
 
 export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const { item, kind } = target;
+  const [prefs] = useState(() => loadPrefs());
   const [phase, setPhase] = useState<Phase>(item.type === "series" && !target.episode ? "picker" : "loading");
   const [season, setSeason] = useState<number | undefined>(target.season);
   const [episode, setEpisode] = useState<number | undefined>(target.episode);
   const [playerState, setPlayerState] = useState<PlayerState>({ playing: false, currentTime: 0, duration: 0 });
   const [overlayVisible, setOverlayVisible] = useState(true);
-  // Resume position for THIS episode (per-episode progress key).
-  const [resumeSeconds] = useState<number>(() => {
+  const [retryNonce, setRetryNonce] = useState(0);
+  // Resume position for the current episode (per-episode progress key).
+  const [resumeSeconds, setResumeSeconds] = useState<number>(() => {
     const key = progressKey(item.id, target.season, target.episode);
     const rec: ProgressRecord | undefined = loadProgress().find((r) => r.id === key);
-    return rec && rec.watched > 30 ? rec.watched : 0;
+    return rec && !rec.completed && rec.watched > 30 ? rec.watched : 0;
   });
 
   // Scope spatial nav to the player screen and default-focus Play/Pause.
   useEffect(() => {
     if (phase === "picker") return;
     nav.scopeScreen("player");
+    if (phase === "error") {
+      nav.focus("player-retry", { pushHistory: false });
+      return;
+    }
     if (!nav.current()) {
       nav.focus("player-playpause", { pushHistory: false });
     }
-  }, [phase]);
+  }, [phase, retryNonce]);
 
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const overlayTimer = useRef<number | null>(null);
+  const showOverlayRef = useRef<(() => void) | null>(null);
   const playerStateRef = useRef(playerState);
   playerStateRef.current = playerState;
 
@@ -344,31 +359,141 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       return buildServiceEmbedUrl(
         service,
         { kind: kind === "tv" ? "series" : "movie", tmdbId: tmdbId ?? undefined, imdbId: item.imdbId, season, episode },
-        { autoplay: true, color: "83dfca", t: resumeSeconds || undefined }
+        {
+          autoplay: true,
+          color: "83dfca",
+          t: resumeSeconds || undefined,
+          sub: prefs.subtitle || undefined,
+          autonext: kind === "tv" ? prefs.autoplayNext : undefined,
+        }
       );
     } catch {
       return null;
     }
-  }, [phase, service, kind, tmdbId, item.imdbId, season, episode, resumeSeconds]);
+  }, [phase, service, kind, tmdbId, item.imdbId, season, episode, resumeSeconds, prefs.subtitle, prefs.autoplayNext]);
 
   // ---- progress tracker (PLAYER_EVENT fallback + MEDIA_DATA), per-episode keyed
   const progressId = progressKey(item.id, season, episode);
-  const persistProgress = useCallback(
+  const progressInfoRef = useRef({ id: progressId, season, episode });
+  progressInfoRef.current = { id: progressId, season, episode };
+  const pendingRef = useRef<{ time: number; duration: number } | null>(null);
+  const lastWriteRef = useRef(0);
+  const throttleTimerRef = useRef<number | null>(null);
+
+  const clearThrottleTimer = useCallback(() => {
+    if (throttleTimerRef.current !== null) {
+      window.clearTimeout(throttleTimerRef.current);
+      throttleTimerRef.current = null;
+    }
+  }, []);
+
+  const writeProgress = useCallback(
     (currentTime: number, duration: number, ended = false) => {
-      if (currentTime <= 1) return;
-      upsertProgress({
-        id: progressId,
+      if (!Number.isFinite(currentTime)) return;
+      if (!ended && currentTime <= 1) return;
+      const info = progressInfoRef.current;
+      const watched = ended ? (duration > 0 ? duration : currentTime) : currentTime;
+      upsertProgressWithMeta({
+        id: info.id,
         type: item.type,
         title: item.title,
-        watched: ended ? duration || currentTime : currentTime,
+        watched,
         duration: duration > 0 ? duration : null,
         last_updated: Date.now(),
-        season,
-        episode,
+        season: info.season,
+        episode: info.episode,
+        posterUrl: item.posterUrl ?? null,
+        year: item.year ?? null,
+        tmdbId: item.tmdbId ?? null,
+        completed: ended ? true : undefined,
       });
+      lastWriteRef.current = Date.now();
+      pendingRef.current = null;
     },
-    [progressId, item.type, item.title, season, episode]
+    [item.type, item.title, item.posterUrl, item.year, item.tmdbId]
   );
+
+  // Throttled writes: immediate if the last write was long enough ago,
+  // otherwise remember the latest sample and flush it on a trailing timer.
+  const trackProgress = useCallback(
+    (time: number, duration: number, ended = false) => {
+      if (ended) {
+        clearThrottleTimer();
+        writeProgress(time, duration, true);
+        return;
+      }
+      if (!Number.isFinite(time) || time <= 1) return;
+      pendingRef.current = { time, duration };
+      const elapsed = Date.now() - lastWriteRef.current;
+      if (elapsed >= WRITE_THROTTLE_MS) {
+        clearThrottleTimer();
+        writeProgress(time, duration, false);
+      } else if (throttleTimerRef.current === null) {
+        throttleTimerRef.current = window.setTimeout(() => {
+          throttleTimerRef.current = null;
+          const pending = pendingRef.current;
+          if (pending) writeProgress(pending.time, pending.duration, false);
+        }, WRITE_THROTTLE_MS - elapsed);
+      }
+    },
+    [clearThrottleTimer, writeProgress]
+  );
+
+  const flushPending = useCallback(() => {
+    clearThrottleTimer();
+    const pending = pendingRef.current;
+    if (pending) writeProgress(pending.time, pending.duration, false);
+  }, [clearThrottleTimer, writeProgress]);
+
+  const flushRef = useRef(flushPending);
+  flushRef.current = flushPending;
+  // Flush any trailing sample when the player unmounts.
+  useEffect(() => {
+    return () => {
+      clearThrottleTimer();
+      const pending = pendingRef.current;
+      if (pending) writeProgress(pending.time, pending.duration, false);
+    };
+  }, [clearThrottleTimer, writeProgress]);
+
+  // Jump to another episode locally (Next Episode button / embed episodechange).
+  const lastAdvanceRef = useRef(0);
+  const goToEpisode = useCallback(
+    (s: number, e: number) => {
+      flushPending();
+      clearThrottleTimer();
+      pendingRef.current = null;
+      const key = progressKey(item.id, s, e);
+      const rec = loadProgress().find((r) => r.id === key);
+      setResumeSeconds(rec && !rec.completed && rec.watched > 30 ? rec.watched : 0);
+      progressInfoRef.current = { id: key, season: s, episode: e };
+      setSeason(s);
+      setEpisode(e);
+      setPlayerState((st) => ({ playing: false, currentTime: 0, duration: 0, muted: st.muted }));
+      lastAdvanceRef.current = Date.now();
+      setRetryNonce((n) => n + 1);
+      setPhase("loading");
+      showOverlayRef.current?.();
+    },
+    [flushPending, clearThrottleTimer, item.id]
+  );
+
+  const goToNextEpisode = useCallback(async () => {
+    if (kind !== "tv" || season == null || episode == null) return;
+    let lastEp: number | undefined;
+    if (item.imdbId) {
+      try {
+        const eps = await getSeasonEpisodes(item.imdbId, season);
+        if (eps.length > 0) lastEp = Math.max(...eps.map((x) => x.episode));
+      } catch {
+        /* fall back to incrementing within the season */
+      }
+    }
+    const total = seasonCount(item.totalSeasons);
+    if (lastEp != null && episode >= lastEp && season >= total) return;
+    const next = nextEpisode(season, episode, lastEp);
+    goToEpisode(next.season, next.episode);
+  }, [kind, season, episode, item.imdbId, item.totalSeasons, goToEpisode]);
 
   // ---- window message listener (filtered by the active service's origin)
   useEffect(() => {
@@ -383,46 +508,86 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           currentTime?: number;
           duration?: number;
           playing?: boolean;
+          muted?: boolean;
+          volume?: number;
+          buffering?: boolean;
         };
         if (!data || typeof data.event !== "string") return;
-        const next = applyPlayerEvent(playerStateRef.current, {
-          event: data.event as never,
-          currentTime: data.currentTime ?? playerStateRef.current.currentTime,
-          duration: data.duration ?? playerStateRef.current.duration,
+        if (!isPlayerEventName(data.event)) return;
+        const prevState = playerStateRef.current;
+        const next = applyPlayerEvent(prevState, {
+          event: data.event,
+          currentTime: data.currentTime ?? prevState.currentTime,
+          duration: data.duration ?? prevState.duration,
           playing: data.playing,
+          muted: data.muted,
+          volume: data.volume,
+          buffering: data.buffering,
         });
         setPlayerState(next);
-        if (data.event === "timeupdate" || data.event === "ended" || data.event === "playerstatus") {
-          persistProgress(next.currentTime, next.duration, data.event === "ended");
+        if (data.event === "timeupdate") {
+          trackProgress(next.currentTime, next.duration);
+        } else if (data.event === "ended") {
+          trackProgress(next.currentTime, next.duration, true);
+          if (target.kind === "tv" && !prefs.autoplayNext) {
+            showOverlayRef.current?.();
+          }
+        } else if (data.event === "pause" || data.event === "seeked") {
+          flushPending();
+        } else if (data.event === "playerstatus") {
+          trackProgress(next.currentTime, next.duration);
+        } else if (data.event === "episodechange") {
+          // The embed advanced on its own: close out the previous episode and
+          // point progress tracking at the next one.
+          if (Date.now() - lastAdvanceRef.current > 3000) {
+            const prev = progressInfoRef.current;
+            if (prev.season != null && prev.episode != null) {
+              const pts = next.duration > 0 ? next.duration : prevState.currentTime;
+              if (pts > 1) writeProgress(pts, next.duration > 0 ? next.duration : pts, true);
+            }
+            const s = prev.season ?? season;
+            const e = prev.episode ?? episode;
+            if (s != null && e != null) {
+              const n = nextEpisode(s, e);
+              goToEpisode(n.season, n.episode);
+            }
+          }
         }
         if (data.event === "play" || data.event === "pause" || data.event === "seeked" || data.event === "playerstatus") {
           // frame is alive and responding — switch from loading to playing
           setPhase((p) => (p === "loading" ? "playing" : p));
         }
       } else if (parsed.type === "MEDIA_DATA") {
-        // documented progress payload; persist directly
+        // documented progress payload; persist directly (throttled)
         if (parsed.data && typeof parsed.data === "object") {
           const d = parsed.data as Record<string, unknown>;
           const watched = Number(d.progress ?? d.currentTime ?? d.watched);
           const dur = Number(d.duration ?? d.runtime);
           if (Number.isFinite(watched) && watched > 0) {
-            upsertProgress({
-              id: progressId,
-              type: item.type,
-              title: item.title,
-              watched,
-              duration: Number.isFinite(dur) && dur > 0 ? dur : null,
-              last_updated: Date.now(),
-              season,
-              episode,
-            });
+            trackProgress(watched, Number.isFinite(dur) && dur > 0 ? dur : 0);
           }
         }
       }
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [service, progressId, item.type, item.title, season, episode]);
+  }, [service, target.kind, prefs.autoplayNext, season, episode, trackProgress, flushPending, writeProgress, goToEpisode]);
+
+  // No embeddable id: focus the Back button of the unavailable state.
+  useEffect(() => {
+    if (phase !== "picker" && !embedUrl && phase !== "error") {
+      nav.focus("player-unavailable-back", { pushHistory: false });
+    }
+  }, [phase, embedUrl]);
+
+  // Load timeout: if nothing responds within LOAD_TIMEOUT_MS, surface Retry.
+  useEffect(() => {
+    if (phase !== "loading" || !embedUrl) return;
+    const id = window.setTimeout(() => {
+      setPhase((p) => (p === "loading" ? "error" : p));
+    }, LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(id);
+  }, [phase, embedUrl, retryNonce]);
 
   // vidfast may not push timeupdate events the way keepfast does — poll for
   // a status snapshot every 2s so the scrubber and progress keep moving.
@@ -440,6 +605,13 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     if (overlayTimer.current !== null) window.clearTimeout(overlayTimer.current);
     overlayTimer.current = window.setTimeout(() => setOverlayVisible(false), OVERLAY_TIMEOUT_MS);
   }, []);
+  showOverlayRef.current = showOverlay;
+
+  // When playback ends (and autoplay is off), keep the overlay on screen.
+  useEffect(() => {
+    if (phase !== "playing") return;
+    showOverlayRef.current?.();
+  }, [phase]);
 
   useEffect(() => {
     showOverlay();
@@ -449,7 +621,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   }, [showOverlay]);
 
   const sendCommand = useCallback(
-    (cmd: "play" | "pause" | "seek" | "mute", value?: number) => {
+    (cmd: "play" | "pause" | "seek" | "mute", value?: number | boolean) => {
       if (!service) return;
       sendPlayerCommand(service, frameRef.current, cmd, value);
     },
@@ -488,17 +660,47 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     showOverlay();
   }, [sendCommand, showOverlay]);
 
+  const toggleMute = useCallback(() => {
+    const nextMuted = !playerStateRef.current.muted;
+    sendCommand("mute", nextMuted);
+    setPlayerState((s) => ({ ...s, muted: nextMuted }));
+    showOverlay();
+  }, [sendCommand, showOverlay]);
+
   const exitPlayback = useCallback(() => {
+    flushPending();
     onExit();
-  }, [onExit]);
+  }, [flushPending, onExit]);
+
+  const retryPlayback = useCallback(() => {
+    flushPending();
+    pendingRef.current = null;
+    setPlayerState((st) => ({ playing: false, currentTime: 0, duration: 0, muted: st.muted }));
+    setRetryNonce((n) => n + 1);
+    setPhase("loading");
+    showOverlay();
+  }, [flushPending, showOverlay]);
+
+  // ---- hardware media keys forwarded by the Android shell
+  useEffect(() => {
+    const onPlayPause = () => togglePlay();
+    const onNext = () => {
+      if (phase === "picker") {
+        onExit();
+        return;
+      }
+      void goToNextEpisode();
+    };
+    window.addEventListener("singtv:mediaplaypause", onPlayPause);
+    window.addEventListener("singtv:medianext", onNext);
+    return () => {
+      window.removeEventListener("singtv:mediaplaypause", onPlayPause);
+      window.removeEventListener("singtv:medianext", onNext);
+    };
+  }, [togglePlay, goToNextEpisode, phase, onExit]);
 
   // ---- key interception on the Player screen
   useEffect(() => {
-    function isTextField(el: Element | null): boolean {
-      if (!el) return false;
-      const tag = el.tagName.toLowerCase();
-      return tag === "input" || tag === "textarea" || (el as HTMLElement).isContentEditable;
-    }
     function onKeyDown(event: KeyboardEvent): void {
       const keys = [
         "ArrowUp",
@@ -510,10 +712,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         "Escape",
         "Backspace",
       ];
-      // Hardware Back on Vega/Android may surface as keyCode 27 (mapped to
-      // Escape) or, on some keymaps, keyCode 8/46 with a non-standard key
-      // name. Normalize before the key-name gate.
-      const isBack = event.key === "Escape" || event.key === "Backspace" || event.keyCode === 27;
+      const isBack = isBackKey(event);
       if (!keys.includes(event.key) && !isBack) return;
       if (isTextField(event.target as Element)) return;
       event.preventDefault();
@@ -536,12 +735,12 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       showOverlay();
 
       if (phase !== "playing") {
-        // Picker: arrows move nav; Enter activates the focused episode pill.
+        // Picker / error / unavailable states: arrows move nav, Enter activates.
         if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight") {
           nav.move(event.key === "ArrowUp" ? "up" : event.key === "ArrowDown" ? "down" : event.key === "ArrowLeft" ? "left" : "right");
           return;
         }
-        if (event.key === "Enter" || event.key === " ") {
+        if (isActivateKey(event)) {
           nav.currentElement()?.click();
         }
         return;
@@ -564,7 +763,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         nav.move(event.key === "ArrowUp" ? "up" : "down");
         return;
       }
-      if (event.key === "Enter" || event.key === " ") {
+      if (isActivateKey(event)) {
         const el = nav.currentElement();
         if (el?.classList.contains("scrubber")) {
           togglePlay();
@@ -607,15 +806,6 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     };
   }, [phase]);
 
-  // mute via overlay button event
-  useEffect(() => {
-    function onMute(): void {
-      sendCommand("mute");
-    }
-    window.addEventListener("singtv:mute", onMute);
-    return () => window.removeEventListener("singtv:mute", onMute);
-  }, [sendCommand]);
-
   // ---- render
 
   if (phase === "picker") {
@@ -638,11 +828,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         item={item}
         totalSeasons={seasonCount(item.totalSeasons)}
         imdbId={item.imdbId}
-        onSelect={(s, e) => {
-          setSeason(s);
-          setEpisode(e);
-          setPhase("loading");
-        }}
+        onSelect={(s, e) => goToEpisode(s, e)}
       />
     );
   }
@@ -651,6 +837,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     <div className="player-screen" aria-label="Player">
       {embedUrl ? (
         <iframe
+          key={`${retryNonce}-${season ?? 0}-${episode ?? 0}`}
           ref={frameRef}
           className="player-frame"
           src={embedUrl}
@@ -662,16 +849,16 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           onError={() => setPhase("error")}
         />
       ) : (
-        <div className="status-block">
+        <div className="status-block" style={{ margin: "auto" }}>
           <h2 className="display-lg">Playback unavailable</h2>
           <p className="body-lg muted">This title has no playable id.</p>
-          <button className="btn focusable is-focused" onClick={onExit}>
+          <FocusButton focusId="player-unavailable-back" screen="player" onClick={onExit}>
             Back
-          </button>
+          </FocusButton>
         </div>
       )}
 
-      {phase === "loading" && (
+      {phase === "loading" && embedUrl && (
         <div className="player-loading" role="status">
           <div className="spinner" aria-hidden />
         </div>
@@ -682,20 +869,32 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           <div className="status-block glass" style={{ padding: 32 }}>
             <h2 className="display-lg">Player failed to load</h2>
             <p className="body-lg muted">The embed could not be loaded. Check the network and try again.</p>
-            <button className="btn focusable is-focused" onClick={onExit}>
-              Back
-            </button>
+            <div className="error-actions">
+              <FocusButton
+                focusId="player-retry"
+                screen="player"
+                className="btn btn-primary"
+                onClick={retryPlayback}
+              >
+                Retry
+              </FocusButton>
+              <FocusButton focusId="player-error-back" screen="player" onClick={exitPlayback}>
+                Back
+              </FocusButton>
+            </div>
           </div>
         </div>
       )}
 
-      {phase !== "error" && (
+      {embedUrl && phase !== "error" && (
         <Overlay
           state={playerState}
           visible={overlayVisible}
           onTogglePlay={togglePlay}
-          onSeek={seek}
           onBack={exitPlayback}
+          onToggleMute={toggleMute}
+          onNextEpisode={goToNextEpisode}
+          canNext={kind === "tv" && season != null && episode != null}
         />
       )}
     </div>

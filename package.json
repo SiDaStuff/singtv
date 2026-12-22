@@ -1,7 +1,7 @@
 {
   "name": "singtv",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,8 +9,13 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "vega:build": "npm run build && node scripts/package-vega.mjs && cd vega && vega build -t armv7 -b Release --build-version 0.2.0 --build-number 1",
-    "vega:run": "vega run-app build/armv7-release/singtv-vega_armv7.vpkg com.singtv.app"
+    "typecheck": "tsc -b",
+    "lint": "eslint src",
+    "android:stage": "node scripts/package-android.mjs",
+    "android:build": "npm run build && node scripts/package-android.mjs && cd android && gradlew assembleDebug",
+    "android:release": "npm run build && node scripts/package-android.mjs && cd android && gradlew assembleRelease",
+    "android:install": "adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
+    "android:run": "adb shell am start -n com.singtv.app/.MainActivity"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -20,8 +25,11 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
     "jsdom": "^25.0.1",
     "typescript": "^5.7.2",
+    "typescript-eslint": "^8.77.0",
     "vite": "^6.0.7",
     "vitest": "^2.1.8"
   }

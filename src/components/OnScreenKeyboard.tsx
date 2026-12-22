@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useState } from "react";
 import { useFocusable } from "../hooks/useFocusable";
 
 export interface OnScreenKeyboardProps {
@@ -64,18 +64,31 @@ function Key({
  * navigable (geometric engine); Enter on a key activates it.
  */
 export function OnScreenKeyboard({ value, onChange, onSubmit, onExit, disabled }: OnScreenKeyboardProps) {
-  const activate = useMemo(
-    () =>
-      (key: string): void => {
-        if (disabled) return;
-        if (key === "Space") onChange(value + " ");
-        else if (key === "Search") onSubmit();
-        else if (key.length === 1) onChange(value + key);
-      },
-    [value, onChange, onSubmit, disabled]
+  const [shift, setShift] = useState(false);
+  const activate = useCallback(
+    (key: string): void => {
+      if (disabled) return;
+      if (key === "Space") {
+        onChange(value + " ");
+      } else if (key === "Search") {
+        onSubmit();
+      } else if (key === "Shift") {
+        setShift((s) => !s);
+      } else if (key.length === 1) {
+        const isLetter = /[a-z]/.test(key);
+        onChange(value + (shift && isLetter ? key.toUpperCase() : key));
+        if (shift && isLetter) setShift(false); // one-shot shift like a TV keyboard
+      }
+    },
+    [value, onChange, onSubmit, disabled, shift]
   );
 
-  // Backspace key: separate so we can always read the latest value.
+  const labelFor = (k: string): string => {
+    if (KEY_LABELS[k]) return KEY_LABELS[k]!;
+    if (shift && /^[a-z]$/.test(k)) return k.toUpperCase();
+    return k;
+  };
+
   return (
     <div className="kb" role="group" aria-label="On-screen keyboard">
       <div className="kb-rows">
@@ -84,7 +97,7 @@ export function OnScreenKeyboard({ value, onChange, onSubmit, onExit, disabled }
             {row.map((k) => (
               <Key
                 key={k}
-                label={KEY_LABELS[k] ?? k}
+                label={labelFor(k)}
                 keyboardKey={k}
                 onActivate={activate}
                 disabled={disabled}
@@ -94,11 +107,28 @@ export function OnScreenKeyboard({ value, onChange, onSubmit, onExit, disabled }
         ))}
       </div>
       <div className="kb-edit-row">
+        <ShiftKey active={shift} onToggle={() => activate("Shift")} disabled={disabled} />
         <BkspKey onBackspace={() => onChange(value.slice(0, -1))} disabled={disabled} />
         <ClearKey onClear={() => onChange("")} disabled={disabled} />
         <ExitKey onExit={onExit} />
       </div>
     </div>
+  );
+}
+
+function ShiftKey({ active, onToggle, disabled }: { active: boolean; onToggle: () => void; disabled?: boolean }) {
+  const { ref, focused } = useFocusable({ id: "kb-shift", screen: "search", group: "keyboard", disabled });
+  return (
+    <button
+      ref={ref as React.RefCallback<HTMLButtonElement>}
+      className={`kb-key kb-wide glass focusable focus-scale${active ? " is-active" : ""}${focused ? " is-focused" : ""}`}
+      onClick={onToggle}
+      aria-label={active ? "Shift on" : "Shift off"}
+      aria-pressed={active}
+      disabled={disabled}
+    >
+      ⇧ Shift
+    </button>
   );
 }
 

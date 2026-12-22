@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { FocusButton } from "./FocusButton";
 import { PosterImage } from "./TitleCard";
 import { useFocusRestore } from "../hooks/useFocusRestore";
+import { nav } from "../lib/spatialNav";
 import { getTitleDetails } from "../lib/omdb";
+import { getTmdbDetails, hasTmdbKey } from "../lib/tmdb";
 import { hasPlayableId } from "../lib/embed";
-import { getProgress, continueLabel } from "../lib/progress";
+import { getTitleProgress, continueLabel } from "../lib/progress";
 import type { PlayTarget } from "./PlayerScreen";
 import type { Title, TitleDetails, OmdbResponseError } from "../lib/models";
 
@@ -21,24 +23,37 @@ type DetailsState =
   | { phase: "error"; message: string };
 
 export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
-  useFocusRestore("details", "details-back");
-
   const [state, setState] = useState<DetailsState>({ phase: "loading" });
+
+  // While loading/error, focus Back WITHOUT remembering it (so the remembered
+  // Play/Resume action survives a round-trip to the Player).
+  useEffect(() => {
+    if (state.phase === "ready") return;
+    nav.focus("details-back", { pushHistory: false, remember: false });
+  }, [state.phase]);
 
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
 
     setState({ phase: "loading" });
-    if (!title.imdbId) {
-      setState({ phase: "error", message: "This title has no IMDb identifier, so details cannot be loaded." });
+    let request: Promise<TitleDetails>;
+    if (title.imdbId) {
+      request = getTitleDetails(title.imdbId, controller.signal);
+    } else if (title.tmdbId != null && hasTmdbKey()) {
+      request = getTmdbDetails(title.tmdbId, title.type, controller.signal);
+    } else {
+      setState({
+        phase: "error",
+        message: "This title has no identifier that can be used to load details.",
+      });
       return () => {
         cancelled = true;
         controller.abort();
       };
     }
 
-    getTitleDetails(title.imdbId, controller.signal)
+    request
       .then((details) => {
         if (!cancelled) setState({ phase: "ready", details });
       })
@@ -56,7 +71,21 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
       cancelled = true;
       controller.abort();
     };
-  }, [title.id, title.imdbId]);
+  }, [title.id, title.imdbId, title.tmdbId, title.type]);
+
+  const readyDetails = state.phase === "ready" ? state.details : null;
+  const readyTmdbId = readyDetails ? readyDetails.tmdbId ?? null : null;
+  const readyPlayable = readyDetails ? hasPlayableId(readyDetails.imdbId, readyTmdbId) : false;
+  const readyResume = readyDetails ? getTitleProgress(readyDetails.id) : undefined;
+  const readyHasResume = !!(
+    readyResume &&
+    readyPlayable &&
+    readyResume.type === "series" &&
+    readyResume.season != null &&
+    readyResume.episode != null
+  );
+  const readyDefaultFocus = readyHasResume ? "details-resume" : readyPlayable ? "details-play" : "details-back";
+  useFocusRestore("details", readyDefaultFocus, state.phase === "ready");
 
   if (state.phase === "loading") {
     return (
@@ -92,9 +121,9 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
 
   const d = state.details;
   const tmdbId = d.tmdbId ?? null;
-  const playable = hasPlayableId(d.imdbId, tmdbId);
+  const playable = readyPlayable;
   const playTarget: PlayTarget = { item: { ...d, tmdbId }, kind: d.type === "series" ? "tv" : "movie" };
-  const resumeRecord = getProgress(d.id);
+  const resumeRecord = readyResume;
 
   return (
     <div className="screen" aria-label="Details">
@@ -103,15 +132,28 @@ export function DetailsScreen({ title, onBack, onPlay }: DetailsScreenProps) {
           Back
         </FocusButton>
         <div className="spacer" />
+        {playable && readyHasResume && resumeRecord && (
+          <FocusButton
+            focusId="details-resume"
+            screen="details"
+            className="btn btn-primary"
+            onClick={() =>
+              onPlay({ ...playTarget, season: resumeRecord.season, episode: resumeRecord.episode })
+            }
+            ariaLabel={`Resume ${d.title} at season ${resumeRecord.season} episode ${resumeRecord.episode}`}
+          >
+            Resume S{resumeRecord.season}E{resumeRecord.episode}
+          </FocusButton>
+        )}
         {playable && (
           <FocusButton
             focusId="details-play"
             screen="details"
-            className="btn btn-primary"
+            className={`btn${readyHasResume ? "" : " btn-primary"}`}
             onClick={() => onPlay(playTarget)}
             ariaLabel={`Play ${d.title}`}
           >
-            Play
+            {d.type === "series" ? "Episodes" : "Play"}
           </FocusButton>
         )}
       </div>

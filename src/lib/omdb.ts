@@ -18,8 +18,22 @@ const API_BASE = "https://www.omdbapi.com/";
 
 export const OMDB_API_KEY = ((import.meta.env.VITE_OMDB_API_KEY as string | undefined) ?? "").trim();
 
+/**
+ * Optional backend proxy (see server/omdb-proxy). When set, requests go to
+ * the proxy URL WITHOUT the API key — the key lives only on the server.
+ */
+export const OMDB_PROXY_URL = ((import.meta.env.VITE_OMDB_PROXY_URL as string | undefined) ?? "").trim();
+
+export type ApiMode = "proxy" | "direct" | "none";
+
+export function apiMode(): ApiMode {
+  if (OMDB_PROXY_URL) return "proxy";
+  if (OMDB_API_KEY) return "direct";
+  return "none";
+}
+
 export function hasApiKey(): boolean {
-  return OMDB_API_KEY.trim().length > 0;
+  return apiMode() !== "none";
 }
 
 function makeError(kind: OmdbResponseError["kind"], message: string, status?: number): OmdbResponseError {
@@ -155,11 +169,25 @@ function assertOmdbOk(payload: unknown): void {
 }
 
 function buildUrl(params: Record<string, string>): string {
-  const url = new URL(API_BASE);
+  const useProxy = !!OMDB_PROXY_URL;
+  const url = new URL(useProxy ? OMDB_PROXY_URL : API_BASE);
   for (const [key, value] of Object.entries(params)) {
+    if (useProxy && key === "apikey") continue;
     url.searchParams.set(key, value);
   }
   return url.toString();
+}
+
+// Session caches: details are immutable enough, searches live briefly.
+const detailsCache = new Map<string, TitleDetails>();
+const searchCache = new Map<string, { expires: number; page: SearchResultPage }>();
+const SEARCH_CACHE_MS = 2 * 60 * 1000;
+
+/** Test-only: clear in-memory response caches. */
+export function __clearOmdbCachesForTests(): void {
+  detailsCache.clear();
+  searchCache.clear();
+  seasonCache.clear();
 }
 
 async function fetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
@@ -176,12 +204,32 @@ async function fetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
 
 // ------------------------------------------------------------------ public API
 
-export async function searchTitles(query: string, page: number, signal?: AbortSignal): Promise<SearchResultPage> {
+export interface SearchFilters {
+  /** OMDb `type` filter. */
+  type?: "movie" | "series";
+  /** OMDb `y` release-year filter. */
+  year?: string;
+}
+
+export async function searchTitles(
+  query: string,
+  page: number,
+  signal?: AbortSignal,
+  filters: SearchFilters = {}
+): Promise<SearchResultPage> {
   const trimmed = query.trim();
   if (!trimmed) {
     return { titles: [], page: 0, totalResults: 0, hasMore: false };
   }
-  const url = buildUrl({ apikey: OMDB_API_KEY, s: trimmed, page: String(page) });
+  const year = filters.year?.trim() ?? "";
+  const cacheKey = `${trimmed.toLowerCase()}|${page}|${filters.type ?? ""}|${year}`;
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.expires > Date.now()) return cached.page;
+
+  const params: Record<string, string> = { apikey: OMDB_API_KEY, s: trimmed, page: String(page) };
+  if (filters.type) params.type = filters.type;
+  if (year) params.y = year;
+  const url = buildUrl(params);
   const payload = await fetchJson(url, signal);
   assertOmdbOk(payload);
   if (!payload || typeof payload !== "object" || !Array.isArray((payload as { Search?: unknown }).Search)) {
@@ -191,22 +239,28 @@ export async function searchTitles(query: string, page: number, signal?: AbortSi
   const total = Number.parseInt(na(data.totalResults) ?? "0", 10);
   const titles = data.Search.filter((item) => !!na(item.imdbID)).map((item) => itemToTitle(item, "omdb:"));
   const perPage = titles.length || 10;
-  return {
+  const result: SearchResultPage = {
     titles,
     page,
     totalResults: total,
     hasMore: page * perPage < total,
   };
+  searchCache.set(cacheKey, { expires: Date.now() + SEARCH_CACHE_MS, page: result });
+  return result;
 }
 
 export async function getTitleDetails(imdbId: string, signal?: AbortSignal): Promise<TitleDetails> {
+  const cached = detailsCache.get(imdbId);
+  if (cached) return cached;
   const url = buildUrl({ apikey: OMDB_API_KEY, i: imdbId, plot: "full" });
   const payload = await fetchJson(url, signal);
   assertOmdbOk(payload);
   if (!payload || typeof payload !== "object" || !na((payload as OmdbDetailItem).imdbID)) {
     throw makeError("parse", "OMDb details response has no imdbID");
   }
-  return detailToTitle(payload as OmdbDetailItem, "omdb:");
+  const details = detailToTitle(payload as OmdbDetailItem, "omdb:");
+  detailsCache.set(imdbId, details);
+  return details;
 }
 
 // ------------------------------------------------------------ seasons (TV)
