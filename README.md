@@ -152,10 +152,17 @@ The API integration is enabled for ready sessions; the app does not infer a deni
 from the device type or origin. It reports the actual code/message only when the
 provider rejects a command, and does not imply the control succeeded.
 
-Choose **Player controls** to use VidFast's own TV controls with the remote. This
-explicit mode releases iframe focus and forwards real Android key-down/key-up
-events to WebView. **Back** always returns to app controls; normal app mode keeps
-its focus guard. Settings still lets you select the other provider. This fallback
+When VidFast rejects a control or does not confirm it within ten seconds, the app
+automatically switches to its built-in TV controls. Interaction/ad prompts also
+hand the remote to the player. **Player controls** can still be chosen manually.
+This mode focuses the iframe and forwards subsequent real Android key-down/key-up
+events to WebView. The rejected action is not replayed: use the remote on the
+visible player controls. **Back** always returns to app controls; normal app mode
+keeps its focus guard. The app stops API control attempts for a rejected session,
+suppresses duplicate transport/audio commands while awaiting a reply, and treats
+matching media events as confirmation even if an acknowledgement is missing.
+The return/help strip sits below the iframe so provider buttons remain accessible.
+Settings still lets you select the other provider. This fallback
 needs verification on a physical Fire TV; desktop/jsdom tests cannot validate
 the device WebView's native key delivery.
 

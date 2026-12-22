@@ -347,12 +347,22 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const [controlsBlocked, setControlsBlocked] = useState(false);
   const [embedControls, setEmbedControls] = useState(false);
   const accessDeniedRef = useRef(false);
+  const manualFallbackRef = useRef(false);
   const mediaReadyRef = useRef(false);
   const bridgeReadyRef = useRef(false);
   const waitingForInteractionRef = useRef(false);
   const instanceId = useId().replace(/[^A-Za-z0-9_-]/g, "");
-  const pendingCommands = useRef(new Map<PlayerCommand, { id: string; timer: number }>());
+  const pendingCommands = useRef(new Map<PlayerCommand, { id: string; timer: number; value?: number | boolean }>());
   const seekIntentRef = useRef<number | null>(null);
+  const activatePlayerControls = useCallback((reason?: string) => {
+    // Leave the provider's native controls available after an API failure.
+    // Do not replay the rejected action or pretend it changed the media.
+    for (const request of pendingCommands.current.values()) window.clearTimeout(request.timer);
+    pendingCommands.current.clear();
+    seekIntentRef.current = null;
+    if (reason) setControlNotice(reason);
+    setEmbedControls(true);
+  }, []);
   // Resume position for the current episode (per-episode progress key).
   const [resumeSeconds, setResumeSeconds] = useState<number>(() => {
     const key = progressKey(item.id, target.season, target.episode);
@@ -415,6 +425,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     setControlNotice(null);
     setControlsBlocked(false);
     accessDeniedRef.current = false;
+    manualFallbackRef.current = false;
     mediaReadyRef.current = false;
     bridgeReadyRef.current = false;
     waitingForInteractionRef.current = false;
@@ -621,11 +632,15 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
                 seekIntentRef.current = null;
               }
               setControlNotice(denied
-                ? `VidFast rejected app controls (${data.code}). ${data.message || "Check the website’s external-controls permission."} Player controls are still available.`
-                : interaction ? "VidFast needs an action inside its player. Choose Player controls, then follow its prompts. Back returns to app controls."
-                : `VidFast could not ${data.command}: ${data.message || data.code || "request failed"}. Try Player controls.`);
-              showOverlayRef.current?.();
-              if (denied || interaction) nav.focus("player-native-controls");
+                ? `VidFast rejected app controls (${data.code}). ${data.message || "Using its built-in TV controls."}`
+                : interaction ? "Follow the prompt inside VidFast using the remote."
+                : `VidFast could not ${data.command}: ${data.message || data.code || "request failed"}.`);
+              if (!notReady) {
+                manualFallbackRef.current = !interaction;
+                activatePlayerControls();
+              } else {
+                showOverlayRef.current?.();
+              }
             } else if (data.ok === true) {
               // Acknowledged fields only; unsuccessful commands never move
               // the scrubber or flip the Play/Mute labels.
@@ -645,6 +660,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
               mediaReadyRef.current = false;
               for (const request of pendingCommands.current.values()) window.clearTimeout(request.timer);
               pendingCommands.current.clear();
+              setEmbedControls(false);
               setPhase("error");
             } else {
               setControlNotice(data.message || "VidFast reported a playback problem. Try Player controls.");
@@ -655,13 +671,15 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           if (typeof data.ready === "boolean" || typeof data.controlState === "string") {
             if (typeof data.ready === "boolean") mediaReadyRef.current = data.ready;
             if (["interaction_required", "ad_pending"].includes(data.controlState ?? "")) {
+              const needsHandoff = !waitingForInteractionRef.current;
               waitingForInteractionRef.current = true;
               mediaReadyRef.current = false;
               setControlsBlocked(true);
               for (const request of pendingCommands.current.values()) window.clearTimeout(request.timer);
               pendingCommands.current.clear();
               seekIntentRef.current = null;
-              setControlNotice("VidFast needs an action inside its player. Choose Player controls, then follow its prompts. Back returns to app controls.");
+              setControlNotice("Follow the prompt inside VidFast using the remote.");
+              if (needsHandoff) activatePlayerControls();
             } else if (!accessDeniedRef.current && data.ready === true && ["playing", "paused"].includes(data.controlState ?? "")) {
               const wasWaiting = waitingForInteractionRef.current;
               waitingForInteractionRef.current = false;
@@ -689,6 +707,23 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         });
         playerStateRef.current = next;
         setPlayerState(next);
+        if (svc.type === "vidfast") {
+          // A real media event/snapshot can confirm an action even if the
+          // commandresult packet is missing. Never time out working controls.
+          for (const [cmd, request] of pendingCommands.current) {
+            const confirmed =
+              (cmd === "play" && (data.event === "play" || data.playing === true)) ||
+              (cmd === "pause" && (data.event === "pause" || data.playing === false)) ||
+              (cmd === "mute" && typeof data.muted === "boolean" && data.muted === request.value) ||
+              (cmd === "volume" && typeof data.volume === "number" && typeof request.value === "number" && Math.abs(data.volume - request.value) < 0.01) ||
+              (cmd === "seek" && data.event === "seeked" && typeof data.currentTime === "number" && typeof request.value === "number" && Math.abs(data.currentTime - request.value) < 1);
+            if (confirmed) {
+              window.clearTimeout(request.timer);
+              pendingCommands.current.delete(cmd);
+              if (cmd === "seek") seekIntentRef.current = null;
+            }
+          }
+        }
         if (data.event === "seeked" && !pendingCommands.current.has("seek")) seekIntentRef.current = null;
         if (data.event === "timeupdate") {
           trackProgress(next.currentTime, next.duration);
@@ -736,7 +771,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [service, target.kind, prefs.autoplayNext, season, episode, trackProgress, flushPending, writeProgress, goToEpisode]);
+  }, [service, target.kind, prefs.autoplayNext, season, episode, trackProgress, flushPending, writeProgress, goToEpisode, activatePlayerControls]);
 
   // Register the message listener above before starting navigation. A src
   // attribute in render can race the bridge's first ready event.
@@ -799,29 +834,34 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const sendCommand = useCallback(
     (cmd: "play" | "pause" | "seek" | "mute" | "volume", value?: number | boolean) => {
       if (!service) return false;
-      if (service.type === "vidfast" && (controlsBlocked || accessDeniedRef.current)) {
-        nav.focus("player-native-controls");
+      if (service.type === "vidfast" && (controlsBlocked || accessDeniedRef.current || manualFallbackRef.current)) {
+        activatePlayerControls();
         return false;
       }
       if (service.type === "vidfast" && !mediaReadyRef.current) {
         setControlNotice("VidFast is loading media. App controls will be available when the player is ready.");
         return false;
       }
+      if (service.type === "vidfast") {
+        // A second press while the first is awaiting a reply must not send
+        // duplicate transport/audio requests or reset its acknowledgement.
+        const pending = pendingCommands.current;
+        if ((cmd === "play" || cmd === "pause") && (pending.has("play") || pending.has("pause"))) return false;
+        if ((cmd === "mute" || cmd === "volume") && pending.has(cmd)) return false;
+      }
       const id = sendPlayerCommand(service, frameRef.current, cmd, value);
       if (service.type === "vidfast" && id) {
         const previous = pendingCommands.current.get(cmd);
         if (previous) window.clearTimeout(previous.timer);
         const timer = window.setTimeout(() => {
-          pendingCommands.current.delete(cmd);
-          if (cmd === "seek") seekIntentRef.current = null;
-          setControlNotice("VidFast did not confirm the control. Choose Player controls to use its controls directly.");
-          showOverlayRef.current?.();
+          manualFallbackRef.current = true;
+          activatePlayerControls("VidFast did not confirm the control. Switched to its built-in TV controls.");
         }, COMMAND_TIMEOUT_MS);
-        pendingCommands.current.set(cmd, { id, timer });
+        pendingCommands.current.set(cmd, { id, timer, value });
       }
       return service.type === "keepfast" || id !== null;
     },
-    [service, controlsBlocked]
+    [service, controlsBlocked, activatePlayerControls]
   );
 
   const seek = useCallback(
@@ -930,7 +970,10 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       const isBack = isBackKey(event);
       if (!keys.includes(event.key) && !isBack) return;
       if (isTextField(event.target)) return;
-      if (embedControls && !isBack) return;
+      if (embedControls && !isBack) {
+        event.stopImmediatePropagation();
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat && (isBack || isActivateKey(event))) return;
@@ -1095,9 +1138,9 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       )}
 
       {embedControls && phase !== "error" && (
-        <div className="player-embed-return">
+        <div className="player-embed-return" role="status">
           <button className="btn" onClick={() => { setEmbedControls(false); showOverlay(); }}>Back to app controls</button>
-          <span>Use the remote to select VidFast’s controls. Press Back to return.</span>
+          <span>{controlNotice && <span className="player-embed-reason">{controlNotice} </span>}Use the remote to select VidFast’s controls. Press Back to return.</span>
         </div>
       )}
       {embedUrl && phase !== "error" && !embedControls && (
@@ -1109,7 +1152,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           onToggleMute={toggleMute}
           onNextEpisode={goToNextEpisode}
           canNext={kind === "tv" && season != null && episode != null}
-          onPlayerControls={service?.type === "vidfast" ? () => setEmbedControls(true) : undefined}
+          onPlayerControls={service?.type === "vidfast" ? () => activatePlayerControls() : undefined}
           controlNotice={controlNotice}
         />
       )}

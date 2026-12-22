@@ -718,19 +718,20 @@ button::-moz-focus-inner {
 }
 
 .player-embed-return {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: 0 0 auto;
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 12px;
+  padding: 12px 24px;
   background: #181a1f;
   color: #fff;
   font-size: 16px;
   pointer-events: none;
 }
+
+.player-screen[data-embed-controls="true"] { flex-direction: column; }
+.player-screen[data-embed-controls="true"] .player-frame { flex: 1; min-height: 0; height: auto; }
 
 .player-embed-return button { pointer-events: auto; white-space: nowrap; }
 
