@@ -1,7 +1,8 @@
 /** Shared keyboard helpers so every screen interprets remote keys the same way. */
 
-export function isTextField(el: Element | null): boolean {
-  if (!el) return false;
+export function isTextField(el: EventTarget | null): boolean {
+  // Native remote events are dispatched on window, which has no tagName.
+  if (!(el instanceof Element)) return false;
   const tag = el.tagName.toLowerCase();
   if (tag === "input" || tag === "textarea") return true;
   if ((el as HTMLElement).isContentEditable) return true;

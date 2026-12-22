@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -81,6 +82,10 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // Embedded providers need their own session cookies. Keep WebView's
+        // actual default user agent rather than claiming to be another browser.
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true);
@@ -146,17 +151,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onHideCustomView() {
-                if (customView == null) return;
-                root.removeView(customView);
-                customView = null;
-                webView.setVisibility(View.VISIBLE);
-                webView.setFocusable(true);
-                webView.setFocusableInTouchMode(true);
-                webView.requestFocus();
-                if (customViewCallback != null) {
-                    customViewCallback.onCustomViewHidden();
-                    customViewCallback = null;
-                }
+                hideCustomView();
             }
         });
 
@@ -166,6 +161,25 @@ public class MainActivity extends Activity {
         webView.requestFocus();
 
         webView.loadUrl(START_URL);
+    }
+
+    /** Native video fullscreen hides the app overlay; restore it before input. */
+    private boolean hideCustomView() {
+        if (customView == null) return false;
+        View previousView = customView;
+        WebChromeClient.CustomViewCallback callback = customViewCallback;
+        // Clear first: the callback may reenter onHideCustomView.
+        customView = null;
+        customViewCallback = null;
+        root.removeView(previousView);
+        webView.setVisibility(View.VISIBLE);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        webView.requestFocus();
+        if (callback != null) callback.onCustomViewHidden();
+        applyImmersive();
+        dispatchWindowEvent("singtv:fullscreenexit");
+        return true;
     }
 
     private void applyImmersive() {
@@ -192,6 +206,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         if (webView != null) webView.onPause();
+        CookieManager.getInstance().flush();
         super.onPause();
     }
 
@@ -232,11 +247,13 @@ public class MainActivity extends Activity {
                 key = "Escape"; jsKeyCode = 27; code = "Escape"; break;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    hideCustomView();
                     dispatchWindowEvent("singtv:mediaplaypause");
                 }
                 return true;
             case KeyEvent.KEYCODE_MEDIA_NEXT:
                 if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    hideCustomView();
                     dispatchWindowEvent("singtv:medianext");
                 }
                 return true;
@@ -245,22 +262,22 @@ public class MainActivity extends Activity {
         }
 
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            if (customView != null && keyCode == KeyEvent.KEYCODE_BACK && event.getRepeatCount() == 0) {
-                // HTML5 fullscreen active: Back leaves fullscreen instead of
-                // bubbling into the web app.
-                dispatchWindowEvent("singtv:exitfullscreen");
-                return true;
-            }
-            dispatchKeyToWeb(key, code, jsKeyCode);
+            boolean arrow = keyCode >= KeyEvent.KEYCODE_DPAD_UP && keyCode <= KeyEvent.KEYCODE_DPAD_RIGHT;
+            if (!arrow && event.getRepeatCount() > 0) return true;
+            // The first navigation key leaves native video fullscreen and
+            // shows our controls. It must not click an invisible control.
+            if (hideCustomView()) return true;
+            webView.requestFocus();
+            dispatchKeyToWeb(key, code, jsKeyCode, event.getRepeatCount() > 0);
         }
         return true;
     }
 
-    private void dispatchKeyToWeb(String key, String code, int keyCode) {
+    private void dispatchKeyToWeb(String key, String code, int keyCode, boolean repeat) {
         if (webView == null) return;
         String js = "(function(){"
                 + "var k=" + jsString(key) + ",c=" + jsString(code) + ",kc=" + keyCode + ";"
-                + "var e=new KeyboardEvent('keydown',{key:k,code:c,keyCode:kc,which:kc,bubbles:true,cancelable:true});"
+                + "var e=new KeyboardEvent('keydown',{key:k,code:c,keyCode:kc,which:kc,repeat:" + repeat + ",bubbles:true,cancelable:true});"
                 + "try{Object.defineProperty(e,'keyCode',{get:function(){return kc;}});"
                 + "Object.defineProperty(e,'which',{get:function(){return kc;}});}catch(_){}"
                 + "window.dispatchEvent(e);"

@@ -13,8 +13,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusable } from "../hooks/useFocusable";
 import { useFocusRestore } from "../hooks/useFocusRestore";
+import { usePlaybackFocus } from "../hooks/usePlaybackFocus";
 import { FocusButton } from "./FocusButton";
-import { nav } from "../lib/spatialNav";
+import { nav, type FocusNeighbors } from "../lib/spatialNav";
 import { getSeasonEpisodes, type EpisodeInfo } from "../lib/omdb";
 import {
   applyPlayerEvent,
@@ -227,7 +228,8 @@ function Overlay({ state, visible, onTogglePlay, onBack, onToggleMute, onNextEpi
   return (
     <div className={`player-overlay${visible ? " visible" : ""}`} aria-hidden={!visible}>
       <div className="overlay-top">
-        <OverlayButton focusId="player-back" label="Back" onClick={onBack} group="player" />
+        <OverlayButton focusId="player-back" label="Back" onClick={onBack} group="player"
+          neighbors={{ down: "player-playpause", up: null, left: null, right: null }} />
       </div>
       <div className="overlay-bottom">
         <OverlayButton
@@ -235,22 +237,25 @@ function Overlay({ state, visible, onTogglePlay, onBack, onToggleMute, onNextEpi
           label={state.playing ? "Pause" : "Play"}
           onClick={onTogglePlay}
           group="player"
+          neighbors={{ up: "player-back", down: null, left: null, right: "player-scrubber" }}
         />
         <div className="scrubber-wrap">
-          <Scrubber focused={visible} progress={progress} />
+          <Scrubber focused={visible} progress={progress} nextControl={canNext ? "player-next" : "player-mute"} />
           <div className="scrubber-times">
             <span>{formatTime(state.currentTime)}</span>
             <span>-{formatTime(remaining)}</span>
           </div>
         </div>
         {canNext && onNextEpisode && (
-          <OverlayButton focusId="player-next" label="Next Episode" onClick={onNextEpisode} group="player" />
+          <OverlayButton focusId="player-next" label="Next Episode" onClick={onNextEpisode} group="player"
+            neighbors={{ up: "player-back", down: null, left: "player-scrubber", right: "player-mute" }} />
         )}
         <OverlayButton
           focusId="player-mute"
           label={state.muted ? "Unmute" : "Mute"}
           onClick={onToggleMute}
           group="player"
+          neighbors={{ up: "player-back", down: null, left: canNext ? "player-next" : "player-scrubber", right: null }}
         />
       </div>
     </div>
@@ -262,13 +267,15 @@ function OverlayButton({
   label,
   onClick,
   group,
+  neighbors,
 }: {
   focusId: string;
   label: string;
   onClick: () => void;
   group?: string;
+  neighbors?: FocusNeighbors;
 }) {
-  const { ref, focused } = useFocusable({ id: focusId, screen: "player", group });
+  const { ref, focused } = useFocusable({ id: focusId, screen: "player", group, neighbors });
   return (
     <button
       ref={ref as React.RefCallback<HTMLButtonElement>}
@@ -283,21 +290,24 @@ function OverlayButton({
 function Scrubber({
   focused,
   progress,
+  nextControl,
 }: {
   focused: boolean;
   progress: number;
+  nextControl: string;
 }) {
   const { ref, focused: isFocused } = useFocusable({
     id: "player-scrubber",
     screen: "player",
     group: "player",
+    neighbors: { up: "player-back", down: nextControl, left: "player-playpause", right: nextControl },
   });
   const active = focused && isFocused;
   return (
     <button
       ref={ref as React.RefCallback<HTMLButtonElement>}
       className={`scrubber focusable${active ? " is-focused" : ""}`}
-      aria-label="Seek bar. Left and right seek; hold to accelerate from 10 seconds up to 5 minutes."
+      aria-label="Seek bar. Left and right seek; Down moves to the next control. Hold to accelerate seeking."
       onClick={() => {
         /* select on the scrubber toggles play/pause via host */
         window.dispatchEvent(new CustomEvent("singtv:scrubber-select"));
@@ -306,7 +316,7 @@ function Scrubber({
       <div className="scrubber-track">
         <div className="scrubber-fill" style={{ width: `${Math.min(100, progress * 100)}%` }} />
       </div>
-      {active && <div className="scrubber-hint">Hold left/right to seek</div>}
+      {active && <div className="scrubber-hint">Left/right to seek · Down for more controls</div>}
       {/* seek targets come through the host key handler */}
       <span data-onseek="seek" style={{ display: "none" }} />
     </button>
@@ -375,6 +385,8 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       return null;
     }
   }, [phase, service, kind, tmdbId, item.imdbId, season, episode, resumeSeconds, prefs.subtitle, prefs.autoplayNext]);
+  const restorePlaybackFocus = usePlaybackFocus(phase !== "picker" && !!embedUrl, "player",
+    ".player-screen button", phase === "error" ? "player-retry" : "player-playpause");
 
   // The native shell can report TLS/network failures inside a cross-origin
   // iframe. Ignore failed ads, images and stale requests from a prior player.
@@ -639,6 +651,16 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     };
   }, [showOverlay]);
 
+  useEffect(() => {
+    const restoreControls = () => {
+      if (phase === "picker") return;
+      restorePlaybackFocus();
+      showOverlay();
+    };
+    window.addEventListener("singtv:fullscreenexit", restoreControls);
+    return () => window.removeEventListener("singtv:fullscreenexit", restoreControls);
+  }, [phase, restorePlaybackFocus, showOverlay]);
+
   const sendCommand = useCallback(
     (cmd: "play" | "pause" | "seek" | "mute", value?: number | boolean) => {
       if (!service) return;
@@ -734,9 +756,11 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       ];
       const isBack = isBackKey(event);
       if (!keys.includes(event.key) && !isBack) return;
-      if (isTextField(event.target as Element)) return;
+      if (isTextField(event.target)) return;
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (event.repeat && (isBack || isActivateKey(event))) return;
+      if (phase !== "picker") restorePlaybackFocus();
 
       if (isBack) {
         if (phase === "picker") {
@@ -752,6 +776,11 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         return;
       }
 
+      if (!overlayVisible && (phase === "loading" || phase === "playing")) {
+        // Wake controls first. Never activate a hidden Play/Next button.
+        showOverlay();
+        return;
+      }
       showOverlay();
 
       if (phase !== "playing") {
@@ -794,37 +823,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     }
     window.addEventListener("keydown", onKeyDown, true); // capture: beat iframe-bound handlers
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [phase, overlayVisible, showOverlay, seekHeld, resetSeekStreak, togglePlay, exitPlayback, onExit]);
-
-  // ---- focus guard: the remote must never focus into the embed.
-  // If anything outside our overlay buttons/scrubber takes focus (the iframe
-  // capturing D-pad, a WebView autofocus), steer focus back to the overlay.
-  useEffect(() => {
-    if (phase !== "playing" && phase !== "loading") return;
-    function isInsideOverlay(el: Element | null): boolean {
-      return !!el?.closest(".player-overlay");
-    }
-    function checkFocus(): void {
-      const active = document.activeElement;
-      if (active === document.body || active === null) return;
-      if (active instanceof HTMLIFrameElement) {
-        // The embed grabbed focus — pull it back to the overlay controls.
-        nav.focus("player-playpause", { pushHistory: false });
-        return;
-      }
-      if (!isInsideOverlay(active)) {
-        nav.focus("player-playpause", { pushHistory: false });
-      }
-    }
-    // focusin fires after focus lands; poll as belt-and-braces for WebViews
-    // that move focus without events.
-    document.addEventListener("focusin", checkFocus, true);
-    const interval = window.setInterval(checkFocus, 1000);
-    return () => {
-      document.removeEventListener("focusin", checkFocus, true);
-      window.clearInterval(interval);
-    };
-  }, [phase]);
+  }, [phase, overlayVisible, showOverlay, seekHeld, resetSeekStreak, togglePlay, exitPlayback, onExit, restorePlaybackFocus]);
 
   // ---- render
 

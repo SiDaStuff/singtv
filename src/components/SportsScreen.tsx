@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FocusButton } from "./FocusButton";
 import { useFocusable } from "../hooks/useFocusable";
 import { useFocusRestore } from "../hooks/useFocusRestore";
+import { usePlaybackFocus } from "../hooks/usePlaybackFocus";
 import { nav } from "../lib/spatialNav";
 
 type Source = { quality: string; url: string; live: boolean };
@@ -134,22 +135,8 @@ export function SportsScreen({ onBack }: { onBack: () => void }) {
     setWatching(true);
   }, []);
 
-  useEffect(() => {
-    if (!watching) return;
-    const focusPlayer = window.setTimeout(() => nav.focus("sports-player-back", { pushHistory: false }), 0);
-    const keepFocusOutOfEmbed = () => {
-      if (document.activeElement instanceof HTMLIFrameElement) {
-        nav.focus("sports-player-back", { pushHistory: false });
-      }
-    };
-    document.addEventListener("focusin", keepFocusOutOfEmbed, true);
-    const timer = window.setInterval(keepFocusOutOfEmbed, 500);
-    return () => {
-      window.clearTimeout(focusPlayer);
-      document.removeEventListener("focusin", keepFocusOutOfEmbed, true);
-      window.clearInterval(timer);
-    };
-  }, [watching]);
+  const restorePlaybackFocus = usePlaybackFocus(watching, "sports",
+    ".sports-player-overlay button", "sports-player-back");
 
   // While fullscreen playback is open, keep D-pad input inside its overlay
   // (so focus never escapes into the embed or the list behind it); Back
@@ -163,7 +150,9 @@ export function SportsScreen({ onBack }: { onBack: () => void }) {
       const isBack = event.key === "Escape" || event.keyCode === 27;
       if (!isBack && !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", " "].includes(event.key)) return;
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (event.repeat && (isBack || event.key === "Enter" || event.key === " ")) return;
+      restorePlaybackFocus();
       if (isBack) {
         setWatching(false);
         return;
@@ -182,7 +171,7 @@ export function SportsScreen({ onBack }: { onBack: () => void }) {
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [watching, sources.length]);
+  }, [watching, sources.length, restorePlaybackFocus]);
 
   return (
     <div className="screen sports-screen" aria-label="Live sports">

@@ -23,6 +23,15 @@ describe("shared key helpers", () => {
     expect(isTextField(null)).toBe(false);
   });
 
+  it("accepts native remote event targets without assuming an element", () => {
+    expect(isTextField(window)).toBe(false);
+    expect(isTextField(document)).toBe(false);
+    expect(isTextField(document.createTextNode("text"))).toBe(false);
+    const event = new KeyboardEvent("keydown", { key: "Backspace" });
+    window.dispatchEvent(event);
+    expect(isBackKey(event)).toBe(true);
+  });
+
   it("treats Escape and hardware Back (keyCode 27) as Back", () => {
     expect(isBackKey(key({ key: "Escape" }))).toBe(true);
     expect(isBackKey(key({ key: "Unidentified", keyCode: 27 }))).toBe(true);

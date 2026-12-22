@@ -35,7 +35,8 @@ The frontend is the single source of truth: the same components, styling, state 
 
 - Remote D-pad/Enter/Back are consumed in `MainActivity.dispatchKeyEvent` and forwarded to the web app as `keydown` events (Back => keyCode 27 / Escape). Media Play-Pause / Next keys become `singtv:mediaplaypause` / `singtv:medianext` CustomEvents handled by the player.
 - Top-level navigation away from the asset host is blocked; cleartext HTTP is disabled (`usesCleartextTraffic="false"`).
-- HTML5 fullscreen from embeds is handled by `WebChromeClient` (custom view); Back leaves fullscreen first.
+- HTML5 fullscreen from embeds is handled by `WebChromeClient` (custom view). The first navigation/Back key restores the app view and controls; subsequent keys operate the overlay. Held Select/Back presses do not activate multiple controls.
+- WebView uses its default user agent, JavaScript/DOM storage and persistent first-/third-party session cookies for embedded players. It does not spoof another browser or bypass provider challenges.
 - `window.AndroidShell` exposes `dismissKeyboard()`, `showKeyboard()` (system soft keyboard for native text entry) and `reload()`.
 
 ## Prerequisites
@@ -87,6 +88,7 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 ### Playback
 - Details shows **Play/Resume** when the item has a playable id (TMDB preferred, OMDb `?imdb=` fallback). For series a D-pad season/episode picker precedes playback; Back returns to Details.
 - Player is a fullscreen iframe (no reliance on browser fullscreen for the player itself). Overlay controls are D-pad focusable: Back / Play-Pause / Mute / scrubber (∓10 s) / Next Episode (series).
+- Native keys dispatched on `window` are handled safely. Player focus is reclaimed on iframe focus, window focus changes and native fullscreen exit; the last selected overlay control is preserved. A key first reveals hidden controls before activating them. From the seek bar, Down moves to the next control while Left/Right seek.
 - Commands use `postMessage` with the **player's exact origin** (never `"*"`); incoming player messages must come from a known non-empty origin.
 - Prefs from Settings flow into the embed: subtitle language and autoplay-next (`autonext` handled by the app; when off, an overlay offers Next Episode at the end).
 - Robust states: 15 s load timeout with Retry/Back, missing-id and unavailable states with focus restored, error actions reachable by remote.
