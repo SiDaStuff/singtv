@@ -1,5 +1,6 @@
 import { useFocusable } from "../hooks/useFocusable";
 import type { ReactNode } from "react";
+import type { FocusNeighbors } from "../lib/spatialNav";
 
 interface FocusButtonProps {
   focusId: string;
@@ -10,6 +11,7 @@ interface FocusButtonProps {
   disabled?: boolean;
   children: ReactNode;
   ariaLabel?: string;
+  neighbors?: FocusNeighbors;
 }
 
 /** A remote-focusable button registered with the spatial navigation engine. */
@@ -22,8 +24,9 @@ export function FocusButton({
   disabled,
   children,
   ariaLabel,
+  neighbors,
 }: FocusButtonProps) {
-  const { ref, focused } = useFocusable({ id: focusId, screen, group, disabled });
+  const { ref, focused } = useFocusable({ id: focusId, screen, group, disabled, neighbors });
 
   return (
     <button

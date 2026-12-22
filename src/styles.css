@@ -1430,10 +1430,15 @@ body {
 .card.is-focused { outline: 3px solid #f5f5f7; outline-offset: 3px; box-shadow: none; }
 .cw-card { width: clamp(230px, 24vw, 320px); }
 .home-empty { padding-top: 24px; }
+.home-history-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; padding: 7vh 0; max-width: 620px; }
 
 /* Search: compact entry panel, then an uncluttered full-width results grid. */
 .search-layout { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; padding: 22px 4px 16px; }
 .search-layout.is-editing { grid-template-columns: clamp(260px, 28vw, 340px) minmax(0, 1fr); gap: 36px; }
+.search-layout.is-editing.has-recents { grid-template-columns: clamp(135px, 16vw, 200px) clamp(260px, 28vw, 340px) minmax(0, 1fr); gap: 24px; }
+.search-recents-panel { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding: 4px; scrollbar-width: none; }
+.search-recents-panel h2 { font-size: 16px; margin-bottom: 8px; }
+.recent-search-button { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; min-height: 42px; }
 .search-entry { min-height: 0; overflow-y: auto; padding: 4px; scrollbar-width: none; }
 .search-entry .search-box { display: flex; padding: 10px 12px; border-radius: 6px; margin-bottom: 14px; }
 .search-entry input { min-width: 0; width: 100%; font-size: 20px; }

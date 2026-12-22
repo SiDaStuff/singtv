@@ -10,11 +10,15 @@ import { platform } from "../lib/platform";
 import { isBackKey } from "../lib/keys";
 import type { Title, OmdbResponseError } from "../lib/models";
 
+export const SEARCH_DEBOUNCE_MS = 400;
+const MIN_QUERY_LENGTH = 2;
+
 type SearchState =
   | { phase: "idle" }
   | { phase: "loading"; query: string }
   | { phase: "results"; query: string; titles: Title[]; page: number; totalResults: number; hasMore: boolean }
   | { phase: "empty"; query: string }
+  | { phase: "refine"; query: string }
   | { phase: "error"; query: string; message: string };
 
 function friendlyError(err: OmdbResponseError): string {
@@ -42,16 +46,15 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
   useFocusRestore("search", keyboardVisible ? "kb-a" : "search-edit", active);
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const runSearch = useCallback(async (query: string, page: number, activeFilters: SearchFilters) => {
+  const runSearch = useCallback(async (query: string, page: number, activeFilters: SearchFilters,
+    controller = new AbortController()) => {
     abortRef.current?.abort();
-    const controller = new AbortController();
     abortRef.current = controller;
     setLoadMoreError(null);
     if (page === 1) setState({ phase: "loading", query });
     try {
       const result = await searchTitles(query, page, controller.signal, activeFilters);
       if (controller.signal.aborted) return;
-      if (page === 1) setRecents(addRecent(query, loadRecents()));
       setState((previous) => {
         const existing = page > 1 && previous.phase === "results" && previous.query === query
           ? previous.titles : [];
@@ -62,11 +65,35 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
       });
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (page === 1 && (error as OmdbResponseError).kind === "api" &&
+          /^too many results/i.test((error as OmdbResponseError).message)) {
+        setState({ phase: "refine", query });
+        return;
+      }
       const message = friendlyError(error as OmdbResponseError);
       if (page > 1) setLoadMoreError(message);
       else setState({ phase: "error", query, message });
     }
   }, []);
+
+  const changeQuery = useCallback((value: string) => {
+    abortRef.current?.abort();
+    setInputValue(value);
+    setLoadMoreError(null);
+    setLoadingMore(false);
+    setState(value.trim().length < MIN_QUERY_LENGTH ? { phase: "idle" }
+      : { phase: "loading", query: value.trim() });
+  }, []);
+
+  // Each edit cancels stale work. Only this effect's request is aborted by
+  // cleanup, so closing the keyboard cannot cancel an explicit submission.
+  useEffect(() => {
+    const query = inputValue.trim();
+    if (!active || !keyboardVisible || !keyConfigured || query.length < MIN_QUERY_LENGTH) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => { void runSearch(query, 1, filters, controller); }, SEARCH_DEBOUNCE_MS);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [active, keyboardVisible, keyConfigured, inputValue, filters, runSearch]);
 
   const closeKeyboard = useCallback(() => {
     platform.dismissKeyboard();
@@ -77,7 +104,8 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
 
   const submitSearch = useCallback((override?: string, nextFilters = filters) => {
     const query = (override ?? inputValue).trim();
-    if (!query || !keyConfigured) return;
+    if (query.length < MIN_QUERY_LENGTH || !keyConfigured) return;
+    setRecents(addRecent(query, loadRecents()));
     closeKeyboard();
     void runSearch(query, 1, nextFilters);
   }, [inputValue, keyConfigured, filters, closeKeyboard, runSearch]);
@@ -87,13 +115,14 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
     setKeyboardVisible(true);
   }, []);
 
-  // Submit dismisses both keyboards; Select then opens the first result.
+  // Keyboard focus changes only when entering it, never when live results arrive.
   useEffect(() => {
-    if (!active) return;
-    if (keyboardVisible) {
-      nav.focus("kb-a", { pushHistory: false });
-      return;
-    }
+    if (active && keyboardVisible) nav.focus("kb-a", { pushHistory: false });
+  }, [keyboardVisible, active]);
+
+  // Explicit Submit dismisses the keyboard; Select then opens the first result.
+  useEffect(() => {
+    if (!active || keyboardVisible) return;
     if (!focusResultsRef.current) return;
     const focusId = state.phase === "results" ? `search-${state.titles[0]!.id}`
       : state.phase === "error" ? "search-retry" : "search-edit";
@@ -108,7 +137,8 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
       if (event.key !== "Backspace" && isBackKey(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        closeKeyboard();
+        if (inputValue.trim().length >= MIN_QUERY_LENGTH) submitSearch();
+        else closeKeyboard();
         return;
       }
       // Physical keyboards can type without opening Fire TV's system IME.
@@ -118,12 +148,12 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
       if (event.key.length === 1 || event.key === "Backspace") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        setInputValue((value) => event.key === "Backspace" ? value.slice(0, -1) : value + event.key);
+        changeQuery(event.key === "Backspace" ? inputValue.slice(0, -1) : inputValue + event.key);
       }
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [active, keyboardVisible, closeKeyboard]);
+  }, [active, keyboardVisible, closeKeyboard, changeQuery, inputValue, submitSearch]);
 
   const loadMore = () => {
     if (state.phase !== "results" || !state.hasMore || loadingMore) return;
@@ -138,20 +168,43 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
         <div className="spacer" />
         <FocusButton focusId="search-back" screen="search" onClick={onBack} ariaLabel="Back to home">Back</FocusButton>
       </div>
-      <div className={`search-layout${keyboardVisible ? " is-editing" : ""}`}>
+      <div className={`search-layout${keyboardVisible ? " is-editing" : ""}${keyboardVisible && recents.length ? " has-recents" : ""}`}>
+        {keyboardVisible && recents.length > 0 && (
+          <aside className="search-recents-panel" aria-label="Recent searches">
+            <h2 className="title-md">Recent searches</h2>
+            {recents.map((query, index) => (
+              <FocusButton key={query} focusId={`search-recent-${index}`} screen="search"
+                group="recent-searches" className="btn recent-search-button"
+                neighbors={{ left: null, right: "kb-a",
+                  up: index > 0 ? `search-recent-${index - 1}` : "search-back",
+                  down: index < recents.length - 1 ? `search-recent-${index + 1}` : "search-recent-clear" }}
+                onClick={() => { setInputValue(query); submitSearch(query); }}>{query}</FocusButton>
+            ))}
+            <FocusButton focusId="search-recent-clear" screen="search" className="btn recent-search-button"
+              neighbors={{ left: null, right: "kb-clear", up: `search-recent-${recents.length - 1}`, down: null }}
+              onClick={() => {
+                nav.focus("kb-a", { pushHistory: false });
+                clearRecents();
+                setRecents([]);
+              }}>Clear history</FocusButton>
+          </aside>
+        )}
         {keyboardVisible && (
           <aside className="search-entry" aria-label="Enter a title">
             <label className="search-box">
               <span className="sr-only">Movie or TV show</span>
               <input type="search" placeholder="Movie or TV show" aria-label="Search query"
-                value={inputValue} onChange={(event) => setInputValue(event.target.value)}
+                value={inputValue} onChange={(event) => changeQuery(event.target.value)}
                 readOnly={platform.isAndroid} inputMode={platform.isAndroid ? "none" : "search"}
                 enterKeyHint="search" autoComplete="off" autoCapitalize="none" tabIndex={-1}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") { event.preventDefault(); submitSearch(); }
                 }} />
             </label>
-            <OnScreenKeyboard value={inputValue} onChange={setInputValue}
+            <OnScreenKeyboard value={inputValue} onChange={changeQuery}
+              leftTarget={recents.length ? "search-recent-0" : null}
+              rightTarget={state.phase === "results" ? `search-${state.titles[0]!.id}`
+                : state.phase === "error" ? "search-retry" : null}
               onSubmit={submitSearch} disabled={!keyConfigured} />
           </aside>
         )}
@@ -185,20 +238,7 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
             ) : state.phase === "idle" ? (
               <div className="search-message">
                 <h2 className="title-md">Find your next watch</h2>
-                <p className="muted">Enter a movie or TV show, then choose Search.</p>
-                {recents.length > 0 && (
-                  <div className="recent-searches">
-                    <h3 className="title-md">Recent searches</h3>
-                    <div className="recent-list">
-                      {recents.map((query, index) => (
-                        <FocusButton key={query} focusId={`search-recent-${index}`} screen="search"
-                          group="recent-searches" onClick={() => { setInputValue(query); submitSearch(query); }}>{query}</FocusButton>
-                      ))}
-                      <FocusButton focusId="search-recent-clear" screen="search"
-                        onClick={() => { clearRecents(); setRecents([]); }}>Clear history</FocusButton>
-                    </div>
-                  </div>
-                )}
+                <p className="muted">Results appear after you enter two characters.</p>
               </div>
             ) : state.phase === "loading" ? (
               <div className="search-message" role="status"><p className="muted">Searching…</p></div>
@@ -210,13 +250,21 @@ export function SearchScreen({ onSelectTitle, onBack, active = true }: {
             ) : state.phase === "empty" ? (
               <div className="search-message"><h2 className="title-md">No matches</h2>
                 <p className="muted">Try a different title or choose All above.</p></div>
+            ) : state.phase === "refine" ? (
+              <div className="search-message"><h2 className="title-md">Keep typing</h2>
+                <p className="muted">Add a few more letters to narrow your search.</p></div>
             ) : (
               <>
                 <p className="muted search-count">{state.totalResults} result{state.totalResults === 1 ? "" : "s"}</p>
                 <div className="result-grid" role="list">
                   {state.titles.map((title) => (
                     <TitleCard key={title.id} title={title} focusId={`search-${title.id}`}
-                      screen="search" group="search-grid" onSelect={onSelectTitle} />
+                      screen="search" group="search-grid" onSelect={(selected) => {
+                        setRecents(addRecent(state.query, loadRecents()));
+                        setKeyboardVisible(false);
+                        platform.dismissKeyboard();
+                        onSelectTitle(selected);
+                      }} />
                   ))}
                 </div>
                 {loadMoreError && <p className="muted" role="alert">{loadMoreError}</p>}

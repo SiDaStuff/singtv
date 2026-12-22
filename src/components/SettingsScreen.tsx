@@ -15,7 +15,7 @@ import {
   setActiveService,
   type PlayService,
 } from "../lib/services";
-import { clearProgress, continueWatching } from "../lib/progress";
+import { clearProgress, recentlyWatched } from "../lib/progress";
 import { loadPrefs, savePrefs, SUBTITLE_LANGUAGES, type Prefs } from "../lib/prefs";
 import { apiMode } from "../lib/omdb";
 import { hasTmdbKey } from "../lib/tmdb";
@@ -29,7 +29,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
   useFocusRestore("settings", "settings-back");
   const [config, setConfig] = useState(() => loadServiceConfig());
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
-  const [cwCount, setCwCount] = useState(() => continueWatching().length);
+  const [cwCount, setCwCount] = useState(() => recentlyWatched().length);
   const [dataNote, setDataNote] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
 
@@ -51,10 +51,10 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
     SUBTITLE_LANGUAGES.find((l) => l.code === prefs.subtitle)?.label ?? "Off";
 
   const clearHistory = () => {
-    const count = continueWatching().length;
+    const count = recentlyWatched().length;
     clearProgress();
     setCwCount(0);
-    setDataNote(count > 0 ? `Cleared ${count} Continue Watching item${count === 1 ? "" : "s"}.` : "History is already empty.");
+    setDataNote(count > 0 ? `Cleared ${count} watched title${count === 1 ? "" : "s"}.` : "History is already empty.");
   };
 
   const activeMode = apiMode();
@@ -135,9 +135,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
             group="settings-data"
             className="settings-option focusable"
             onClick={clearHistory}
-            ariaLabel="Clear Continue Watching history"
+            ariaLabel="Clear watch history"
           >
-            <span className="so-name">Clear Continue Watching</span>
+            <span className="so-name">Clear watch history</span>
             <span className="so-type">{cwCount} saved</span>
           </FocusButton>
           <FocusButton
@@ -171,9 +171,9 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           <dd>{platform.isAndroid ? "Fire TV / Android shell" : platform.isNative ? "Native WebView" : "Browser"}</dd>
           <dt>Metadata API</dt>
           <dd>{apiLabel}</dd>
-          <dt>TMDB discovery</dt>
-          <dd>{hasTmdbKey() ? "Enabled" : "Off (using curated picks)"}</dd>
-          <dt>Continue Watching</dt>
+          <dt>TMDB details</dt>
+          <dd>{hasTmdbKey() ? "Enabled" : "Off"}</dd>
+          <dt>Recently watched</dt>
           <dd>{cwCount} item{cwCount === 1 ? "" : "s"}</dd>
         </dl>
         <p className="muted settings-hint">

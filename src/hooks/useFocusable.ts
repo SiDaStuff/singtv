@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useSyncExternalStore } from "react";
-import { nav } from "../lib/spatialNav";
+import { nav, type FocusNeighbors } from "../lib/spatialNav";
 
 export interface UseFocusableOptions {
   id: string;
@@ -7,6 +7,7 @@ export interface UseFocusableOptions {
   group?: string;
   disabled?: boolean;
   onFocus?: () => void;
+  neighbors?: FocusNeighbors;
 }
 
 /**
@@ -14,15 +15,15 @@ export interface UseFocusableOptions {
  * scrolled into view when focused. Returns the props to spread onto the
  * focusable element and whether it is currently focused (for the outline).
  */
-export function useFocusable({ id, screen, group, disabled, onFocus }: UseFocusableOptions) {
+export function useFocusable({ id, screen, group, disabled, onFocus, neighbors }: UseFocusableOptions) {
   const ref = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    nav.register({ id, el, screen, group, disabled });
+    nav.register({ id, el, screen, group, disabled, neighbors });
     return () => nav.unregister(id);
-  }, [id, screen, group, disabled]);
+  }, [id, screen, group, disabled, neighbors]);
 
   // Track focus changes to render the outline and scroll into view.
   const [focused] = useFocusedId(id);

@@ -94,6 +94,27 @@ describe("spatial navigation", () => {
     expect(nav.current()).toBe("home-1");
   });
 
+  it("follows explicit keyboard routes across groups and respects deliberate edges", () => {
+    nav.scopeScreen("screen");
+    const key = makeItem("key", "screen", 100, 100, 40, 40, "keyboard");
+    makeItem("closer", "screen", 100, 150, 40, 40, "keyboard");
+    makeItem("submit", "screen", 100, 400);
+    makeItem("recent", "screen", 0, 100);
+    nav.register({ id: "key", el: key, screen: "screen", group: "keyboard",
+      neighbors: { down: "submit", left: "recent", right: null } });
+    nav.focus("key");
+    expect(nav.move("down")).toBe(true);
+    expect(nav.current()).toBe("submit");
+    nav.focus("key");
+    expect(nav.move("left")).toBe(true);
+    expect(nav.current()).toBe("recent");
+    nav.focus("key");
+    expect(nav.move("right")).toBe(false);
+    nav.setDisabled("submit", true);
+    expect(nav.move("down")).toBe(false);
+    expect(nav.current()).toBe("key");
+  });
+
   it("skips disabled and disconnected items", () => {
     nav.scopeScreen("screen");
     makeItem("a", "screen", 0, 0);

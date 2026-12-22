@@ -13,6 +13,9 @@
 
 import type { Direction } from "./geometry";
 
+/** Explicit routes for controls with fixed geometry, such as a TV keyboard. */
+export type FocusNeighbors = Partial<Record<Direction, string | null>>;
+
 export interface FocusableRegistration {
   id: string;
   el: HTMLElement;
@@ -21,6 +24,7 @@ export interface FocusableRegistration {
   /** Row-major hint: items in the same row share this key for straight-line movement. */
   group?: string;
   disabled?: boolean;
+  neighbors?: FocusNeighbors;
 }
 
 export type FocusListener = (id: string | null, el: HTMLElement | null) => void;
@@ -140,6 +144,10 @@ function createNavEngine(): NavEngine {
       const first = pool[0]!;
       return focus(first, false);
     }
+    if (current.neighbors && direction in current.neighbors) {
+      const target = current.neighbors[direction];
+      return target && pool.some((item) => item.id === target) ? focusById(target) : false;
+    }
 
     const from = rectOf(current.el);
     const fromCx = from.left + from.width / 2;
@@ -173,11 +181,6 @@ function createNavEngine(): NavEngine {
       if (Math.abs(perp) < 8) score *= ALIGNMENT_BONUS;
       // Same-row/column grouping keeps horizontal moves inside a row.
       if (current.group && candidate.group === current.group) score -= SAME_GROUP_BONUS;
-
-      // Contained groups (e.g. the on-screen keyboard): when the focused
-      // element belongs to one, moves never escape it — an edge key stays
-      // put instead of flying to an unrelated control.
-      if (current.group === "keyboard" && candidate.group !== "keyboard") continue;
 
       if (score < bestScore) {
         bestScore = score;

@@ -10,10 +10,10 @@ src/                    Shared web frontend (all app logic lives here)
                         remembered focus, cached rects)
   lib/keys.ts           Shared Back / Activate / text-field helpers
   lib/omdb.ts           OMDb metadata service (+ optional proxy mode, filters, caches)
-  lib/tmdb.ts           Optional TMDB discovery rows and details
+  lib/tmdb.ts           Optional TMDB details
   lib/embed.ts          keepfast/vidfast embed URLs + player message state machine
   lib/services.ts       Play-service switching + origin-checked postMessage commands
-  lib/progress.ts       Continue Watching store (localStorage 'progress')
+  lib/progress.ts       Watch history + resume positions (localStorage 'progress')
   lib/prefs.ts          Playback/accessibility prefs (autoplay, subtitles, reduced motion)
   lib/searchRecents.ts  Recent search queries
   lib/platform.ts       Host-shell adapter (window.AndroidShell bridge)
@@ -69,16 +69,17 @@ Copy `.env.example` to `.env` (gitignored) and set what you need:
 |---|---|
 | `VITE_OMDB_API_KEY` | OMDb key embedded in the build (direct mode; extractable from the APK — treat as public) |
 | `VITE_OMDB_PROXY_URL` | URL of an OMDb proxy (e.g. `https://proxy.example.com/omdb`); when set, the key is not sent from the client |
-| `VITE_TMDB_API_KEY` | Optional TMDB key for Trending / Popular discovery rows and richer details |
+| `VITE_TMDB_API_KEY` | Optional TMDB key for richer details |
 
 Without any OMDb configuration the app runs in **demo mode** (branding, Settings, Sports, and a Search hint explaining what to set). See `server/omdb-proxy/README.md` for running the proxy.
 
 ## Features
 
 ### Search
-- Explicit submit only (Enter; never per keystroke), paginated **Load more** with inline error surfacing and retry.
+- Live search begins at two trimmed characters, 400 ms after the last edit. Stale requests are canceled, and results update without moving keyboard focus.
+- Search remains an optional button: Down reaches it from the keyboard actions; selecting it closes entry and focuses results. Paginated **Load more** preserves current results on an error.
 - Three filters: All / Movies / TV shows.
-- **Recent searches** persisted locally (capped, deduped, clearable).
+- **Recent searches** sit to the left of the keyboard with explicit Left/Right routes. Queries are saved when submitted or when a result is selected, so partial typing does not fill history.
 - Compact six-column alphabetical keyboard beside results; Fire TV does not open a second system keyboard. Physical keyboards also work.
 - Search dismisses the keyboard and focuses the first result; Edit search preserves the query.
 - Back hides the keyboard first, then leaves Search. Search stays mounted behind Details so results/focus survive Back.
@@ -90,9 +91,9 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 - Prefs from Settings flow into the embed: subtitle language and autoplay-next (`autonext` handled by the app; when off, an overlay offers Next Episode at the end).
 - Robust states: 15 s load timeout with Retry/Back, missing-id and unavailable states with focus restored, error actions reachable by remote.
 - Native iframe network/TLS failures show the failed host and offer another player. Failed ads/images do not interrupt playback. TLS certificates remain validated.
-- Progress writes are throttled (8 s trailing) and flushed on pause/seek/exit/ended/unmount; finished items are marked `completed` and hidden from Continue Watching.
+- Progress writes are throttled (8 s trailing) and flushed on pause/seek/exit/ended/unmount; finished items are marked `completed` and remain in Recently watched.
 - Hardware media keys: Play/Pause toggles playback, Next advances episodes.
-- **Continue Watching** on Home shows poster cards with progress bars and a focusable remove button; selecting one resumes directly. Per-episode keys `{itemId}:s{N}e{N}` keep each episode's position.
+- Home shows **Recently watched**, newest first, including finished movies and the most recent episode per show. Selecting an unfinished title resumes it; completed titles restart. Removing a show removes its older episode history too. Featured/curated discovery rows are not displayed or fetched.
 
 ### Live sports
 - Category pills, searchable list of live events, fullscreen embed playback with source switching.
@@ -101,8 +102,8 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 ### Settings
 - Play service switch (KeepFast / VidFast), persisted immediately.
 - Playback & accessibility: Autoplay next episode, subtitle language, Reduce motion (applies `.reduce-motion`; OS `prefers-reduced-motion` is also honored).
-- Data: Clear Continue Watching; Reload app (uses the Android shell reload when available).
-- About & diagnostics: version (`__APP_VERSION__` from `package.json`), runtime, metadata API mode (proxy/direct/none), TMDB status, Continue Watching count.
+- Data: Clear watch history; Reload app (uses the Android shell reload when available).
+- About & diagnostics: version (`__APP_VERSION__` from `package.json`), runtime, metadata API mode (proxy/direct/none), TMDB status, recently watched count.
 
 ### Resilience
 - Top-level `ErrorBoundary` with a Reload action.
@@ -120,7 +121,7 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 
 **Pending — requires a physical Fire TV / ADB device:**
 - Further device verification requires an attached Fire TV: compact keyboard/navigation, keepfast/vidfast autoplay and postMessage inside the Android WebView, HTML5 fullscreen custom-view Back handling, streaming/CDN reachability from the device network, and 10-foot UI legibility.
-- Integration/device checklist: D-pad navigation across all screens; Select activation; Back chain Player → Details → Home and Sports player → Sports; Search dismisses keyboard and focuses results; overlay reveal/hide/seek/mute; Next Episode and episodechange auto-advance; subtitle + autoplay prefs; Continue Watching remove/clear and resume; Clear Continue Watching in Settings; Reload app; network loss/recovery; hardware Play/Pause and Next keys.
+- Integration/device checklist: D-pad navigation across all screens; Select activation; Back chain Player → Details → Home and Sports player → Sports; live search and keyboard/results/recent navigation; overlay reveal/hide/seek/mute; Next Episode and episodechange auto-advance; subtitle + autoplay prefs; Recently watched replay/remove/clear and resume; Reload app; network loss/recovery; hardware Play/Pause and Next keys.
 
 ### Diagnose a movie connection failure
 

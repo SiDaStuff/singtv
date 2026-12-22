@@ -7,13 +7,11 @@ import { useFocusRestore } from "../hooks/useFocusRestore";
 import { hasApiKey } from "../lib/omdb";
 import { nav } from "../lib/spatialNav";
 import {
-  continueWatching,
+  recentlyWatched,
   continueLabel,
-  removeProgress,
+  removeWatchedTitle,
   type ProgressRecord,
 } from "../lib/progress";
-import { DiscoveryRows } from "./DiscoveryRows";
-import type { Title } from "../lib/models";
 
 interface HomeScreenProps {
   /** True while Home is the visible screen (kept mounted across navigation). */
@@ -23,8 +21,6 @@ interface HomeScreenProps {
   onOpenSports: () => void;
   /** Resumes playback for a progress record. */
   onResume: (record: ProgressRecord) => void;
-  /** Opens Details for a discovery-row title. */
-  onOpenTitle: (title: Title) => void;
 }
 
 function ContinueCard({
@@ -52,11 +48,11 @@ function ContinueCard({
         ref={ref as React.RefCallback<HTMLButtonElement>}
         className={`cw-card glass focusable focus-scale${focused ? " is-focused" : ""}`}
         onClick={() => onResume(record)}
-        aria-label={`Continue ${record.title}`}
+        aria-label={`${record.completed ? "Watch again" : "Resume"} ${record.title}`}
       >
         <BackdropImage src={record.posterUrl ?? null} alt={record.title} />
         <div className="t">{record.title}</div>
-        <div className="s muted">{continueLabel(record)}</div>
+        <div className="s muted">{record.completed ? "Watched" : record.watched < 60 ? "Just started" : continueLabel(record)}</div>
         {pct != null && (
           <div className="cw-progress">
             <div className="cw-progress-fill" style={{ width: `${pct}%` }} />
@@ -67,7 +63,7 @@ function ContinueCard({
         ref={remove.ref as React.RefCallback<HTMLButtonElement>}
         className={`cw-remove focusable${remove.focused ? " is-focused" : ""}`}
         onClick={() => onRemove(record.id)}
-        aria-label={`Remove ${record.title} from Continue Watching`}
+        aria-label={`Remove ${record.title} from Recently watched`}
       >
         ✕
       </button>
@@ -81,13 +77,12 @@ export function HomeScreen({
   onOpenSettings,
   onOpenSports,
   onResume,
-  onOpenTitle,
 }: HomeScreenProps) {
   useFocusRestore("home", "home-search", active);
 
-  const [cw, setCw] = useState<ProgressRecord[]>(() => continueWatching());
+  const [cw, setCw] = useState<ProgressRecord[]>(() => recentlyWatched());
   useEffect(() => {
-    if (active) setCw(continueWatching());
+    if (active) setCw(recentlyWatched());
   }, [active]);
 
   return (
@@ -118,10 +113,10 @@ export function HomeScreen({
         </FocusButton>
       </div>
       <div className="home-content">
-      {cw.length > 0 && (
-        <section className="row-section" aria-label="Continue watching">
+      {cw.length > 0 ? (
+        <section className="row-section" aria-label="Recently watched">
           <div className="row-header">
-            <h2 className="title-md">Continue Watching</h2>
+            <h2 className="title-md">Recently watched</h2>
           </div>
           <div className="row-scroller">
             {cw.map((rec) => (
@@ -130,8 +125,8 @@ export function HomeScreen({
                 record={rec}
                 onResume={onResume}
                 onRemove={(id) => {
-                  removeProgress(id);
-                  const next = continueWatching();
+                  removeWatchedTitle(id);
+                  const next = recentlyWatched();
                   setCw(next);
                   // Keep focus in the row (or fall back to Search) after the
                   // focused remove button disappears.
@@ -144,12 +139,14 @@ export function HomeScreen({
             ))}
           </div>
         </section>
+      ) : (
+        <section className="home-history-empty" aria-label="Recently watched">
+          <h1 className="display-lg">Your next watch starts here</h1>
+          <p className="muted">Search for a movie or TV show. Your recently watched titles will appear here.</p>
+          <FocusButton focusId="home-start-search" screen="home" className="btn btn-primary"
+            onClick={onOpenSearch}>Find something to watch</FocusButton>
+        </section>
       )}
-
-      {/* Discovery rows (Trending via TMDB when configured, Featured picks via
-          OMDb otherwise) — gives Home real content beyond Continue Watching. */}
-      <DiscoveryRows active={active} onSelectTitle={onOpenTitle} />
-      {!hasApiKey() && <p className="muted home-empty">Search for a movie or TV show to get started.</p>}
       </div>
     </div>
   );

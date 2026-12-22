@@ -6,12 +6,34 @@ import {
   getTitleProgress,
   loadProgress,
   removeProgress,
+  recentlyWatched,
+  removeWatchedTitle,
   upsertProgress,
   upsertProgressWithMeta,
 } from "../lib/progress";
 
 beforeEach(() => {
   localStorage.clear();
+});
+
+describe("recently watched", () => {
+  it("includes completed and newly started titles, newest first, one entry per show", () => {
+    upsertProgress({ id: "movie", type: "movie", title: "Movie", watched: 600, duration: 600, last_updated: 20, completed: true });
+    upsertProgress({ id: "show:s1e1", type: "series", title: "Show", watched: 100, duration: 600, last_updated: 10 });
+    upsertProgress({ id: "show:s1e2", type: "series", title: "Show", watched: 10, duration: 600, last_updated: 30 });
+    upsertProgress({ id: "unplayed", type: "movie", title: "Unplayed", watched: 0, duration: 600, last_updated: 40 });
+    expect(recentlyWatched().map((record) => record.id)).toEqual(["show:s1e2", "movie"]);
+  });
+
+  it("removes every episode for the selected show and retains other titles", () => {
+    for (const id of ["show:s1e1", "show:s1e2", "show2:s1e1", "movie"]) {
+      upsertProgress({ id, type: "series", title: id, watched: 100, duration: 600, last_updated: 10 });
+    }
+    removeWatchedTitle("show:s1e2");
+    expect(loadProgress().map((record) => record.id)).toEqual(["show2:s1e1", "movie"]);
+    removeWatchedTitle("movie");
+    expect(recentlyWatched().map((record) => record.id)).toEqual(["show2:s1e1"]);
+  });
 });
 
 describe("title-level progress lookup", () => {

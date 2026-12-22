@@ -164,7 +164,6 @@ export default function App() {
           onOpenSettings={openSettings}
           onOpenSports={openSports}
           onResume={resume}
-          onOpenTitle={openDetails}
         />
       </div>
       {/* Search mounts once opened and stays alive while Details is on top. */}

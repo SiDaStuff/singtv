@@ -107,6 +107,32 @@ export function continueWatching(): ProgressRecord[] {
     .slice(0, 10);
 }
 
+/** The newest watched episode represents a series in title-level history. */
+function titleId(id: string): string {
+  return id.replace(/:s\d+e\d+$/, "");
+}
+
+/** Watch history includes finished titles, with one entry per movie/show. */
+export function recentlyWatched(): ProgressRecord[] {
+  const seen = new Set<string>();
+  return loadProgress()
+    .filter((record) => typeof record.title === "string" && Number.isFinite(record.watched) && record.watched > 0)
+    .sort((a, b) => b.last_updated - a.last_updated)
+    .filter((record) => {
+      const id = titleId(record.id);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .slice(0, 12);
+}
+
+/** Removing a show from history also removes its older episode records. */
+export function removeWatchedTitle(id: string): void {
+  const target = titleId(id);
+  saveProgress(loadProgress().filter((record) => titleId(record.id) !== target));
+}
+
 /** "S2E4" badge from a record, when it carries episode identity. */
 export function episodeBadge(record: ProgressRecord): string | null {
   if (record.season != null && record.episode != null) {
