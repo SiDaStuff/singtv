@@ -46,10 +46,17 @@ describe("service embed URL builders", () => {
 
   it("vidfast movie uses imdb or tmdb id with autoPlay", () => {
     const url = new URL(buildServiceEmbedUrl(vidfast, { kind: "movie", tmdbId: 533535 }, { color: "83dfca" }));
-    expect(url.origin).toBe("https://vidfast.vc");
+    expect(url.origin).toBe("https://player.vidfast.vc");
     expect(url.pathname).toBe("/movie/533535");
     expect(url.searchParams.get("autoPlay")).toBe("true");
     expect(url.searchParams.get("theme")).toBe("83dfca");
+    expect(url.searchParams.get("remote")).toBe("true");
+    expect(url.searchParams.get("fullscreenBehavior")).toBe("external");
+  });
+
+  it("migrates saved VidFast aliases to the final player origin", () => {
+    const saved = { ...vidfast, baseUrl: "https://vidfast.vc/" };
+    expect(new URL(buildServiceEmbedUrl(saved, { kind: "movie", tmdbId: 603 })).origin).toBe("https://player.vidfast.vc");
   });
 
   it("vidfast episode includes season/episode and next-episode flags", () => {
@@ -95,7 +102,7 @@ describe("vidfast player protocol", () => {
   it("accepts messages from every documented vidfast origin", () => {
     expect(VIDFAST_ORIGINS).toContain("https://vidfast.vc");
     expect(VIDFAST_ORIGINS).toContain("https://vidfast.pro");
-    expect(VIDFAST_ORIGINS.length).toBe(9);
+    expect(VIDFAST_ORIGINS).toContain("https://player.vidfast.vc");
     const origins = playerOrigins(vidfast);
     for (const o of VIDFAST_ORIGINS) expect(origins).toContain(o);
   });
@@ -108,19 +115,44 @@ describe("vidfast player protocol", () => {
     const post = vi.fn();
     const frame = { contentWindow: { postMessage: post } } as unknown as HTMLIFrameElement;
     sendPlayerCommand(vidfast, frame, "play");
-    sendPlayerCommand(vidfast, frame, "play", 120); // watch-party resume
+    sendPlayerCommand(vidfast, frame, "play", 120); // play accepts no extra fields
     sendPlayerCommand(vidfast, frame, "pause");
     sendPlayerCommand(vidfast, frame, "seek", 42);
     sendPlayerCommand(vidfast, frame, "volume", 0.5);
     sendPlayerCommand(vidfast, frame, "mute", true);
-    expect(post.mock.calls.map((c) => c[0])).toEqual([
+    const payloads = post.mock.calls.map((c) => c[0]);
+    expect(payloads.map(({ requestId: _id, ...payload }) => payload)).toEqual([
       { command: "play" },
-      { command: "play", time: 120 },
+      { command: "play" },
       { command: "pause" },
       { command: "seek", time: 42 },
       { command: "volume", level: 0.5 },
       { command: "mute", muted: true },
     ]);
+    expect(new Set(payloads.map((p) => p.requestId)).size).toBe(6);
+    for (const [payload, origin] of post.mock.calls) {
+      expect(payload.requestId).toMatch(/^singtv-\d+$/);
+      expect(origin).toBe("https://player.vidfast.vc");
+    }
+  });
+
+  it("checks the final origin AND direct iframe window for VidFast messages", () => {
+    const frame = document.createElement("iframe");
+    frame.src = "https://player.vidfast.vc/movie/603";
+    document.body.append(frame);
+    const message = { type: "PLAYER_EVENT", data: { event: "volumechange", muted: true } };
+    const event = (origin: string, source: MessageEventSource | null) => new MessageEvent("message", { origin, source, data: message });
+    expect(parseServicePlayerMessage(vidfast, event("https://player.vidfast.vc", frame.contentWindow), frame)).toEqual(message);
+    expect(parseServicePlayerMessage(vidfast, event("https://player.vidfast.vc", window), frame)).toBeNull();
+    expect(parseServicePlayerMessage(vidfast, event("https://vidfast.vc", frame.contentWindow), frame)).toBeNull();
+    expect(parseServicePlayerMessage(vidfast, event("https://untrusted.example", frame.contentWindow), frame)).toBeNull();
+    frame.remove();
+  });
+
+  it("rejects malformed player payloads", () => {
+    for (const data of [null, [], 42, "noise"]) {
+      expect(parseServicePlayerMessage(vidfast, new MessageEvent("message", { origin: "https://player.vidfast.vc", data: { type: "PLAYER_EVENT", data } }))).toBeNull();
+    }
   });
 
   it("keeps sending keepfast KF_CMD shape", () => {

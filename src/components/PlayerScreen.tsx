@@ -36,6 +36,7 @@ import {
   buildServiceEmbedUrl,
   sendPlayerCommand,
   parseServicePlayerMessage,
+  type PlayerCommand,
   type PlayService,
 } from "../lib/services";
 import {
@@ -52,6 +53,7 @@ import type { TitleDetails } from "../lib/models";
 const OVERLAY_TIMEOUT_MS = 3500;
 const LOAD_TIMEOUT_MS = 15000;
 const WRITE_THROTTLE_MS = 8000;
+const COMMAND_TIMEOUT_MS = 10000;
 
 export interface PlayTarget {
   item: TitleDetails & { tmdbId?: number | null };
@@ -220,17 +222,23 @@ interface OverlayProps {
   onToggleMute: () => void;
   onNextEpisode?: () => void;
   canNext: boolean;
+  onPlayerControls?: () => void;
+  controlNotice?: string | null;
 }
 
-function Overlay({ state, visible, onTogglePlay, onBack, onToggleMute, onNextEpisode, canNext }: OverlayProps) {
+function Overlay({ state, visible, onTogglePlay, onBack, onToggleMute, onNextEpisode, canNext, onPlayerControls, controlNotice }: OverlayProps) {
   const progress = state.duration > 0 ? state.currentTime / state.duration : 0;
   const remaining = Math.max(0, state.duration - state.currentTime);
   return (
     <div className={`player-overlay${visible ? " visible" : ""}`} aria-hidden={!visible}>
       <div className="overlay-top">
         <OverlayButton focusId="player-back" label="Back" onClick={onBack} group="player"
-          neighbors={{ down: "player-playpause", up: null, left: null, right: null }} />
+          neighbors={{ down: "player-playpause", up: null, left: null, right: onPlayerControls ? "player-native-controls" : null }} />
+        {onPlayerControls && <OverlayButton focusId="player-native-controls" label="Player controls"
+          onClick={onPlayerControls} group="player"
+          neighbors={{ down: "player-mute", up: null, left: "player-back", right: null }} />}
       </div>
+      {controlNotice && <p className="player-control-notice" role="status">{controlNotice}</p>}
       <div className="overlay-bottom">
         <OverlayButton
           focusId="player-playpause"
@@ -252,7 +260,7 @@ function Overlay({ state, visible, onTogglePlay, onBack, onToggleMute, onNextEpi
         )}
         <OverlayButton
           focusId="player-mute"
-          label={state.muted ? "Unmute" : "Mute"}
+          label={state.muted || state.volume === 0 ? "Unmute" : "Mute"}
           onClick={onToggleMute}
           group="player"
           neighbors={{ up: "player-back", down: null, left: canNext ? "player-next" : "player-scrubber", right: null }}
@@ -335,6 +343,12 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [retryNonce, setRetryNonce] = useState(0);
   const [connectionError, setConnectionError] = useState<ConnectionError | null>(null);
+  const [controlNotice, setControlNotice] = useState<string | null>(null);
+  const [controlsBlocked, setControlsBlocked] = useState(false);
+  const [embedControls, setEmbedControls] = useState(false);
+  const accessDeniedRef = useRef(false);
+  const pendingCommands = useRef(new Map<PlayerCommand, { id: string; timer: number }>());
+  const seekIntentRef = useRef<number | null>(null);
   // Resume position for the current episode (per-episode progress key).
   const [resumeSeconds, setResumeSeconds] = useState<number>(() => {
     const key = progressKey(item.id, target.season, target.episode);
@@ -360,6 +374,8 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   const showOverlayRef = useRef<(() => void) | null>(null);
   const playerStateRef = useRef(playerState);
   playerStateRef.current = playerState;
+  const audibleVolumeRef = useRef(1);
+  if (playerState.volume != null && playerState.volume > 0) audibleVolumeRef.current = playerState.volume;
 
   const tmdbId = item.tmdbId ?? null;
 
@@ -385,8 +401,26 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       return null;
     }
   }, [phase, service, kind, tmdbId, item.imdbId, season, episode, resumeSeconds, prefs.subtitle, prefs.autoplayNext]);
-  const restorePlaybackFocus = usePlaybackFocus(phase !== "picker" && !!embedUrl, "player",
+  const restorePlaybackFocus = usePlaybackFocus(!embedControls && phase !== "picker" && !!embedUrl, "player",
     ".player-screen button", phase === "error" ? "player-retry" : "player-playpause");
+
+  // Reset requests and permissions with each iframe, and discard old replies.
+  useEffect(() => {
+    setControlNotice(null);
+    setControlsBlocked(false);
+    accessDeniedRef.current = false;
+    setEmbedControls(false);
+    seekIntentRef.current = null;
+    const pending = pendingCommands.current;
+    return () => {
+      for (const request of pending.values()) window.clearTimeout(request.timer);
+      pending.clear();
+    };
+  }, [embedUrl, retryNonce]);
+
+  useEffect(() => {
+    if (embedControls) frameRef.current?.focus();
+  }, [embedControls]);
 
   // The native shell can report TLS/network failures inside a cross-origin
   // iframe. Ignore failed ads, images and stale requests from a prior player.
@@ -531,7 +565,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     if (!service) return;
     const svc = service;
     function onMessage(event: MessageEvent): void {
-      const parsed = parseServicePlayerMessage(svc, event);
+      const parsed = parseServicePlayerMessage(svc, event, frameRef.current);
       if (!parsed) return;
       if (parsed.type === "PLAYER_EVENT") {
         const data = parsed.data as {
@@ -542,8 +576,72 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           muted?: boolean;
           volume?: number;
           buffering?: boolean;
+          command?: PlayerCommand;
+          requestId?: string;
+          ok?: boolean;
+          code?: string;
+          message?: string;
+          controlState?: string;
+          ready?: boolean;
+          fatal?: boolean;
         };
         if (!data || typeof data.event !== "string") return;
+        if (svc.type === "vidfast") {
+          if (data.event === "commandresult") {
+            const pending = data.command && pendingCommands.current.get(data.command);
+            if (!pending || pending.id !== data.requestId) return;
+            window.clearTimeout(pending.timer);
+            pendingCommands.current.delete(data.command!);
+            if (data.command === "seek") seekIntentRef.current = null;
+            if (data.ok === false) {
+              const denied = ["unauthorized", "controls_disabled", "suspended", "authorization_unavailable"].includes(data.code ?? "");
+              const interaction = ["interaction_required", "ad_pending"].includes(data.code ?? "");
+              if (denied) accessDeniedRef.current = true;
+              if (denied || interaction) {
+                setControlsBlocked(true);
+                for (const request of pendingCommands.current.values()) window.clearTimeout(request.timer);
+                pendingCommands.current.clear();
+                seekIntentRef.current = null;
+              }
+              setControlNotice(denied
+                ? "VidFast does not allow app controls for this session. Choose Player controls to use the remote, or choose another player in Settings."
+                : interaction ? "VidFast needs an action inside its player. Choose Player controls, then follow its prompts. Back returns to app controls."
+                : `VidFast could not ${data.command}: ${data.message || data.code || "request failed"}. Try Player controls.`);
+              showOverlayRef.current?.();
+              if (denied || interaction) nav.focus("player-native-controls");
+            } else if (data.ok === true) {
+              // Acknowledged fields only; unsuccessful commands never move
+              // the scrubber or flip the Play/Mute labels.
+              const next = applyPlayerEvent(playerStateRef.current, {
+                event: "playerstatus", currentTime: data.currentTime ?? playerStateRef.current.currentTime,
+                duration: data.duration ?? playerStateRef.current.duration,
+                playing: data.playing, muted: data.muted, volume: data.volume,
+              });
+              playerStateRef.current = next;
+              setPlayerState(next);
+              setControlNotice(null);
+            }
+            return;
+          }
+          if (data.event === "error") {
+            if (data.fatal === true) {
+              setPhase("error");
+            } else {
+              setControlNotice(data.message || "VidFast reported a playback problem. Try Player controls.");
+              showOverlayRef.current?.();
+            }
+            return;
+          }
+          if (data.event === "ready" || data.event === "controlstatechange" || data.event === "playerstatus") {
+            if (["interaction_required", "ad_pending"].includes(data.controlState ?? "")) {
+              setControlsBlocked(true);
+              setControlNotice("VidFast needs an action inside its player. Choose Player controls, then follow its prompts. Back returns to app controls.");
+            } else if (!accessDeniedRef.current && data.ready === true && ["playing", "paused"].includes(data.controlState ?? "")) {
+              setControlsBlocked(false);
+              setControlNotice(null);
+            }
+          }
+        }
         if (!isPlayerEventName(data.event)) return;
         const prevState = playerStateRef.current;
         const next = applyPlayerEvent(prevState, {
@@ -555,7 +653,9 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           volume: data.volume,
           buffering: data.buffering,
         });
+        playerStateRef.current = next;
         setPlayerState(next);
+        if (data.event === "seeked" && !pendingCommands.current.has("seek")) seekIntentRef.current = null;
         if (data.event === "timeupdate") {
           trackProgress(next.currentTime, next.duration);
         } else if (data.event === "ended") {
@@ -620,22 +720,15 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     return () => window.clearTimeout(id);
   }, [phase, embedUrl, retryNonce]);
 
-  // vidfast may not push timeupdate events the way keepfast does — poll for
-  // a status snapshot every 2s so the scrubber and progress keep moving.
-  useEffect(() => {
-    if (!service || service.type !== "vidfast" || phase !== "playing") return;
-    const poll = window.setInterval(() => {
-      sendPlayerCommand(service, frameRef.current, "getStatus");
-    }, 2000);
-    return () => window.clearInterval(poll);
-  }, [service, phase]);
+  // VidFast pushes playback snapshots. Do not poll or automatically retry
+  // rejected commands; doing so can rate-limit or suspend external controls.
 
   // ---- overlay visibility
   const showOverlay = useCallback(() => {
     setOverlayVisible(true);
     if (overlayTimer.current !== null) window.clearTimeout(overlayTimer.current);
-    overlayTimer.current = window.setTimeout(() => setOverlayVisible(false), OVERLAY_TIMEOUT_MS);
-  }, []);
+    if (!controlNotice) overlayTimer.current = window.setTimeout(() => setOverlayVisible(false), OVERLAY_TIMEOUT_MS);
+  }, [controlNotice]);
   showOverlayRef.current = showOverlay;
 
   // When playback ends (and autoplay is off), keep the overlay on screen.
@@ -654,6 +747,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   useEffect(() => {
     const restoreControls = () => {
       if (phase === "picker") return;
+      setEmbedControls(false);
       restorePlaybackFocus();
       showOverlay();
     };
@@ -662,21 +756,39 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   }, [phase, restorePlaybackFocus, showOverlay]);
 
   const sendCommand = useCallback(
-    (cmd: "play" | "pause" | "seek" | "mute", value?: number | boolean) => {
-      if (!service) return;
-      sendPlayerCommand(service, frameRef.current, cmd, value);
+    (cmd: "play" | "pause" | "seek" | "mute" | "volume", value?: number | boolean) => {
+      if (!service) return false;
+      if (service.type === "vidfast" && (controlsBlocked || accessDeniedRef.current)) {
+        nav.focus("player-native-controls");
+        return false;
+      }
+      const id = sendPlayerCommand(service, frameRef.current, cmd, value);
+      if (service.type === "vidfast" && id) {
+        const previous = pendingCommands.current.get(cmd);
+        if (previous) window.clearTimeout(previous.timer);
+        const timer = window.setTimeout(() => {
+          pendingCommands.current.delete(cmd);
+          if (cmd === "seek") seekIntentRef.current = null;
+          setControlNotice("VidFast did not confirm the control. Choose Player controls to use its controls directly.");
+          showOverlayRef.current?.();
+        }, COMMAND_TIMEOUT_MS);
+        pendingCommands.current.set(cmd, { id, timer });
+      }
+      return service.type === "keepfast" || id !== null;
     },
-    [service]
+    [service, controlsBlocked]
   );
 
   const seek = useCallback(
     (delta: number) => {
-      const target = clampSeek(playerStateRef.current.currentTime, delta, playerStateRef.current.duration);
-      sendCommand("seek", target);
-      setPlayerState((s) => ({ ...s, currentTime: target }));
+      const target = clampSeek(seekIntentRef.current ?? playerStateRef.current.currentTime, delta, playerStateRef.current.duration);
+      if (sendCommand("seek", target)) {
+        if (service?.type === "vidfast") seekIntentRef.current = target;
+        else setPlayerState((s) => ({ ...s, currentTime: target }));
+      }
       showOverlay();
     },
-    [sendCommand, showOverlay]
+    [sendCommand, showOverlay, service]
   );
 
   // Hold-to-accelerate scrubbing: consecutive same-direction seek presses
@@ -695,18 +807,22 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   }, []);
   const togglePlay = useCallback(() => {
     const cmd = playerStateRef.current.playing ? "pause" : "play";
-    sendCommand(cmd);
-    // optimistic; corrected by reported events
-    setPlayerState((s) => ({ ...s, playing: !s.playing }));
+    if (sendCommand(cmd) && service?.type !== "vidfast") {
+      setPlayerState((s) => ({ ...s, playing: !s.playing }));
+    }
     showOverlay();
-  }, [sendCommand, showOverlay]);
+  }, [sendCommand, showOverlay, service]);
 
   const toggleMute = useCallback(() => {
-    const nextMuted = !playerStateRef.current.muted;
-    sendCommand("mute", nextMuted);
-    setPlayerState((s) => ({ ...s, muted: nextMuted }));
+    const state = playerStateRef.current;
+    const nextMuted = !(state.muted || state.volume === 0);
+    if (sendCommand("mute", nextMuted)) {
+      // Clearing muted cannot restore sound while the provider's volume is 0.
+      if (!nextMuted && state.volume === 0) sendCommand("volume", audibleVolumeRef.current);
+      if (service?.type !== "vidfast") setPlayerState((s) => ({ ...s, muted: nextMuted }));
+    }
     showOverlay();
-  }, [sendCommand, showOverlay]);
+  }, [sendCommand, showOverlay, service]);
 
   const exitPlayback = useCallback(() => {
     flushPending();
@@ -726,6 +842,10 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   // ---- hardware media keys forwarded by the Android shell
   useEffect(() => {
     const onPlayPause = () => togglePlay();
+    const onPlay = () => { sendCommand("play"); showOverlay(); };
+    const onPause = () => { sendCommand("pause"); showOverlay(); };
+    const onForward = () => seek(10);
+    const onRewind = () => seek(-10);
     const onNext = () => {
       if (phase === "picker") {
         onExit();
@@ -734,12 +854,20 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       void goToNextEpisode();
     };
     window.addEventListener("singtv:mediaplaypause", onPlayPause);
+    window.addEventListener("singtv:mediaplay", onPlay);
+    window.addEventListener("singtv:mediapause", onPause);
+    window.addEventListener("singtv:mediaforward", onForward);
+    window.addEventListener("singtv:mediarewind", onRewind);
     window.addEventListener("singtv:medianext", onNext);
     return () => {
       window.removeEventListener("singtv:mediaplaypause", onPlayPause);
+      window.removeEventListener("singtv:mediaplay", onPlay);
+      window.removeEventListener("singtv:mediapause", onPause);
+      window.removeEventListener("singtv:mediaforward", onForward);
+      window.removeEventListener("singtv:mediarewind", onRewind);
       window.removeEventListener("singtv:medianext", onNext);
     };
-  }, [togglePlay, goToNextEpisode, phase, onExit]);
+  }, [togglePlay, goToNextEpisode, phase, onExit, sendCommand, showOverlay, seek]);
 
   // ---- key interception on the Player screen
   useEffect(() => {
@@ -757,9 +885,15 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
       const isBack = isBackKey(event);
       if (!keys.includes(event.key) && !isBack) return;
       if (isTextField(event.target)) return;
+      if (embedControls && !isBack) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat && (isBack || isActivateKey(event))) return;
+      if (embedControls && isBack) {
+        setEmbedControls(false);
+        showOverlay();
+        return;
+      }
       if (phase !== "picker") restorePlaybackFocus();
 
       if (isBack) {
@@ -823,7 +957,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
     }
     window.addEventListener("keydown", onKeyDown, true); // capture: beat iframe-bound handlers
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [phase, overlayVisible, showOverlay, seekHeld, resetSeekStreak, togglePlay, exitPlayback, onExit, restorePlaybackFocus]);
+  }, [phase, overlayVisible, showOverlay, seekHeld, resetSeekStreak, togglePlay, exitPlayback, onExit, restorePlaybackFocus, embedControls]);
 
   // ---- render
 
@@ -853,7 +987,7 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
   }
 
   return (
-    <div className="player-screen" aria-label="Player">
+    <div className="player-screen" aria-label="Player" data-embed-controls={embedControls}>
       {embedUrl ? (
         <iframe
           key={`${retryNonce}-${season ?? 0}-${episode ?? 0}`}
@@ -862,9 +996,13 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           src={embedUrl}
           title={`${item.title} player`}
           tabIndex={-1}
+          referrerPolicy="strict-origin-when-cross-origin"
           allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
           allowFullScreen
-          onLoad={() => setPhase((p) => (p === "loading" ? "playing" : p))}
+          onLoad={() => {
+            setPhase((p) => (p === "loading" ? "playing" : p));
+            if (service?.type === "vidfast") sendPlayerCommand(service, frameRef.current, "getStatus");
+          }}
           onError={() => setPhase("error")}
         />
       ) : (
@@ -913,7 +1051,13 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
         </div>
       )}
 
-      {embedUrl && phase !== "error" && (
+      {embedControls && phase !== "error" && (
+        <div className="player-embed-return">
+          <button className="btn" onClick={() => { setEmbedControls(false); showOverlay(); }}>Back to app controls</button>
+          <span>Use the remote to select VidFast’s controls. Press Back to return.</span>
+        </div>
+      )}
+      {embedUrl && phase !== "error" && !embedControls && (
         <Overlay
           state={playerState}
           visible={overlayVisible}
@@ -922,6 +1066,8 @@ export function PlayerScreen({ target, onExit }: PlayerScreenProps) {
           onToggleMute={toggleMute}
           onNextEpisode={goToNextEpisode}
           canNext={kind === "tv" && season != null && episode != null}
+          onPlayerControls={service?.type === "vidfast" ? () => setEmbedControls(true) : undefined}
+          controlNotice={controlNotice}
         />
       )}
     </div>

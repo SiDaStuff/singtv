@@ -99,7 +99,12 @@ export type PlayerEventName =
   | "ended"
   | "timeupdate"
   | "episodechange"
-  | "playerstatus";
+  | "playerstatus"
+  | "ready"
+  | "controlstatechange"
+  | "volumechange"
+  | "buffering"
+  | "autoplayblocked";
 
 /**
  * Next episode coordinates for a series. When lastEpisodeInSeason is known,
@@ -126,7 +131,12 @@ export function isPlayerEventName(value: string): value is PlayerEventName {
     value === "ended" ||
     value === "timeupdate" ||
     value === "episodechange" ||
-    value === "playerstatus"
+    value === "playerstatus" ||
+    value === "ready" ||
+    value === "controlstatechange" ||
+    value === "volumechange" ||
+    value === "buffering" ||
+    value === "autoplayblocked"
   );
 }
 
@@ -157,6 +167,12 @@ export function applyPlayerEvent(state: PlayerState, data: PlayerEventData): Pla
     currentTime: Number.isFinite(data.currentTime) ? data.currentTime : state.currentTime,
     duration: Number.isFinite(data.duration) && data.duration > 0 ? data.duration : state.duration,
   };
+  // VidFast includes these flags on playback/volume/readiness events, not
+  // just getStatus replies. Keep the UI tied to the actual media snapshot.
+  if (typeof data.playing === "boolean") next.playing = data.playing;
+  if (typeof data.muted === "boolean") next.muted = data.muted;
+  if (typeof data.volume === "number" && Number.isFinite(data.volume)) next.volume = data.volume;
+  if (typeof data.buffering === "boolean") next.buffering = data.buffering;
   switch (data.event) {
     case "play":
       next.playing = true;
@@ -170,13 +186,11 @@ export function applyPlayerEvent(state: PlayerState, data: PlayerEventData): Pla
       next.currentTime = next.duration || state.currentTime;
       break;
     case "playerstatus":
-      // vidfast's getStatus response: full snapshot {currentTime, duration,
-      // playing, muted, volume}. The flags arrive in the payload itself, not
-      // as separate events.
-      if (typeof data.playing === "boolean") next.playing = data.playing;
-      if (typeof data.muted === "boolean") next.muted = data.muted;
-      if (typeof data.volume === "number" && Number.isFinite(data.volume)) next.volume = data.volume;
-      if (typeof data.buffering === "boolean") next.buffering = data.buffering;
+    case "ready":
+    case "controlstatechange":
+    case "volumechange":
+    case "buffering":
+    case "autoplayblocked":
       break;
     case "episodechange":
       // The embed advanced to the next episode on its own: reset timing so

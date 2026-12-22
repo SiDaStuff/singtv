@@ -125,6 +125,34 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 - Further device verification requires an attached Fire TV: compact keyboard/navigation, keepfast/vidfast autoplay and postMessage inside the Android WebView, HTML5 fullscreen custom-view Back handling, streaming/CDN reachability from the device network, and 10-foot UI legibility.
 - Integration/device checklist: D-pad navigation across all screens; Select activation; Back chain Player → Details → Home and Sports player → Sports; live search and keyboard/results/recent navigation; overlay reveal/hide/seek/mute; Next Episode and episodechange auto-advance; subtitle + autoplay prefs; Recently watched replay/remove/clear and resume; Reload app; network loss/recovery; hardware Play/Pause and Next keys.
 
+### VidFast controls on Fire OS
+
+VidFast embeds now load directly from `https://player.vidfast.vc`. Saved settings
+using the previous VidFast domains are normalized when building an embed URL.
+The app uses `remote=true` for VidFast's TV navigation and preserves the referrer.
+
+The integration follows the provider's [command reference](https://docs.vidfast.vc/cmds)
+and [player events](https://docs.vidfast.vc/events): commands use unique request IDs,
+incoming messages must match the direct iframe window and final origin, and the
+overlay updates from media snapshots or successful acknowledgements. Unmute also
+restores the last audible volume if the provider's volume is zero. Rejected or
+unanswered commands do not flip the Play/Mute labels or move the timeline. There
+is no recurring status polling or automatic retry of rejected controls.
+
+**Provider requirement:** external playback/seek/audio commands require a
+DNS-verified HTTPS embedding website with VidFast's external-controls switch
+enabled. Fire OS serves the bundled app from `appassets.androidplatform.net`,
+which this app cannot DNS-verify. Changing message fields or referrers cannot grant
+that permission. VidFast may also require a real viewer action inside its player.
+The app reports these restrictions instead of implying the controls succeeded.
+
+Choose **Player controls** to use VidFast's own TV controls with the remote. This
+explicit mode releases iframe focus and forwards real Android key-down/key-up
+events to WebView. **Back** always returns to app controls; normal app mode keeps
+its focus guard. Settings still lets you select the other provider. This fallback
+needs verification on a physical Fire TV; desktop/jsdom tests cannot validate
+the device WebView's native key delivery.
+
 ### Diagnose a movie connection failure
 
 Try Settings → Player → the other player. An SSL error alone does not establish that an ISP is blocking a host. Compare the same movie on the Fire TV using a phone hotspot. Check the device clock and system updates as well.

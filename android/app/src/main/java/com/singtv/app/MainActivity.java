@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
     private WebView webView;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
+    private final java.util.Set<Integer> playerKeys = new java.util.HashSet<>();
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -230,6 +231,7 @@ public class MainActivity extends Activity {
         String key = null;
         int jsKeyCode = 0;
         String code = null;
+        String mediaEvent = null;
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_UP:
                 key = "ArrowUp"; jsKeyCode = 38; code = "ArrowUp"; break;
@@ -246,31 +248,77 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_BACK:
                 key = "Escape"; jsKeyCode = 27; code = "Escape"; break;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                    hideCustomView();
-                    dispatchWindowEvent("singtv:mediaplaypause");
-                }
-                return true;
+                mediaEvent = "singtv:mediaplaypause"; break;
             case KeyEvent.KEYCODE_MEDIA_NEXT:
-                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                    hideCustomView();
-                    dispatchWindowEvent("singtv:medianext");
-                }
-                return true;
+                mediaEvent = "singtv:medianext"; break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                mediaEvent = "singtv:mediaplay"; break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                mediaEvent = "singtv:mediapause"; break;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                mediaEvent = "singtv:mediaforward"; break;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                mediaEvent = "singtv:mediarewind"; break;
             default:
                 return super.dispatchKeyEvent(event);
         }
 
+        // Back is always owned by the app, including while the viewer has
+        // explicitly chosen the provider's remote controls. It cannot get
+        // trapped in a cross-origin iframe or native video fullscreen.
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                playerKeys.clear();
+                if (!hideCustomView()) dispatchKeyToWeb(key, code, jsKeyCode, false);
+            }
+            return true;
+        }
+        routePlayerKey(event, key, code, jsKeyCode, mediaEvent);
+        return true;
+    }
+
+    private void routePlayerKey(KeyEvent event, String key, String code, int jsKeyCode, String mediaEvent) {
+        if (webView == null) return;
+        // Read only our top-level DOM. No new JavaScript bridge is exposed
+        // to untrusted frames. Normal app controls retain input by default;
+        // the explicit Player controls mode forwards real native key events
+        // (down AND up) to WebView's focused iframe, not synthetic JS events.
+        final KeyEvent copy = new KeyEvent(event);
+        webView.evaluateJavascript(
+                "Boolean(document.querySelector('.player-screen[data-embed-controls=\"true\"]'))", result -> {
+            if (webView == null) return;
+            // Keep a press/release pair with the same owner. The Select
+            // press that opens Player controls must not release into the
+            // iframe and accidentally activate a provider button.
+            int keyCode = copy.getKeyCode();
+            if (copy.getAction() == KeyEvent.ACTION_DOWN && copy.getRepeatCount() == 0) {
+                if ("true".equals(result)) playerKeys.add(keyCode);
+                else playerKeys.remove(keyCode);
+            }
+            boolean toPlayer = playerKeys.contains(keyCode) && "true".equals(result);
+            if (copy.getAction() == KeyEvent.ACTION_UP) playerKeys.remove(keyCode);
+            if (toPlayer) {
+                if (customView != null) customView.dispatchKeyEvent(copy);
+                else webView.dispatchKeyEvent(copy);
+                return;
+            }
+            dispatchAppKey(copy, key, code, jsKeyCode, mediaEvent);
+        });
+    }
+
+    private void dispatchAppKey(KeyEvent event, String key, String code, int jsKeyCode, String mediaEvent) {
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            int keyCode = event.getKeyCode();
             boolean arrow = keyCode >= KeyEvent.KEYCODE_DPAD_UP && keyCode <= KeyEvent.KEYCODE_DPAD_RIGHT;
-            if (!arrow && event.getRepeatCount() > 0) return true;
+            if (!arrow && event.getRepeatCount() > 0) return;
             // The first navigation key leaves native video fullscreen and
             // shows our controls. It must not click an invisible control.
-            if (hideCustomView()) return true;
+            if (hideCustomView()) return;
             webView.requestFocus();
-            dispatchKeyToWeb(key, code, jsKeyCode, event.getRepeatCount() > 0);
+            if (mediaEvent != null) dispatchWindowEvent(mediaEvent);
+            else dispatchKeyToWeb(key, code, jsKeyCode, event.getRepeatCount() > 0);
         }
-        return true;
     }
 
     private void dispatchKeyToWeb(String key, String code, int keyCode, boolean repeat) {

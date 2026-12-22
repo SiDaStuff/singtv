@@ -5,8 +5,8 @@
  * - keepfast: https://keepfast.st/embed/movie/{tmdbId} | ?imdb=…
  *             https://keepfast.st/embed/tv/{tmdbId}/{s}/{e} | ?imdb=…&season=..&episode=..
  *             commands: {type:'KF_CMD', cmd, value}
- * - vidfast:  https://vidfast.vc/movie/{id}?autoPlay=true…
- *             https://vidfast.vc/tv/{id}/{s}/{e}?…
+ * - vidfast:  https://player.vidfast.vc/movie/{id}?autoPlay=true…
+ *             https://player.vidfast.vc/tv/{id}/{s}/{e}?…
  *             {id} is IMDB ("tt…") or TMDB (numeric); commands: {command, time, level, muted}
  *
  * The active service is fetched at app launch from the config API
@@ -33,7 +33,7 @@ export interface ServiceConfig {
 /** Built-in fallbacks, used before/without a config fetch. */
 export const DEFAULT_SERVICES: PlayService[] = [
   { id: "keepfast", name: "KeepFast", type: "keepfast", baseUrl: "https://keepfast.st/embed/" },
-  { id: "vidfast", name: "VidFast", type: "vidfast", baseUrl: "https://vidfast.vc/" },
+  { id: "vidfast", name: "VidFast", type: "vidfast", baseUrl: "https://player.vidfast.vc/" },
 ];
 
 export interface EmbedSource {
@@ -140,6 +140,11 @@ export function buildServiceEmbedUrl(
 ): string {
   const base = service.baseUrl.endsWith("/") ? service.baseUrl : service.baseUrl + "/";
   const url = new URL(base);
+  // Old saved settings point at aliases which now redirect to the player
+  // subdomain. postMessage needs the final origin, not the redirect's origin.
+  if (service.type === "vidfast" && VIDFAST_LEGACY_ORIGINS.includes(url.origin)) {
+    url.host = "player.vidfast.vc";
+  }
 
   if (service.type === "keepfast") {
     // .../movie/{tmdbId} | .../movie?imdb=tt… ; .../tv/{tmdbId}/{s}/{e} | ?imdb=…
@@ -184,6 +189,9 @@ export function buildServiceEmbedUrl(
       url.searchParams.set("autoNext", params.autonext === false ? "false" : "true");
     }
     url.searchParams.set("autoPlay", params.autoplay === false ? "false" : "true");
+    url.searchParams.set("remote", "true");
+    url.searchParams.set("fullscreenBehavior", "external");
+    if (params.sub) url.searchParams.set("sub", params.sub);
     if (params.t != null && params.t > 0) url.searchParams.set("startAt", String(Math.floor(params.t)));
     if (params.color) url.searchParams.set("theme", params.color.replace(/^#/, ""));
   }
@@ -194,6 +202,7 @@ export function buildServiceEmbedUrl(
 // -------------------------------------------------------------- player I/O
 
 export type PlayerCommand = "play" | "pause" | "seek" | "volume" | "mute" | "getStatus";
+let requestSequence = 0;
 
 /**
  * Target origin for postMessage: the origin of the iframe's current src when
@@ -216,7 +225,11 @@ export function commandTargetOrigin(
     }
   }
   try {
-    const origin = new URL(service.baseUrl).origin;
+    const url = new URL(service.baseUrl);
+    if (service.type === "vidfast" && VIDFAST_LEGACY_ORIGINS.includes(url.origin)) {
+      url.host = "player.vidfast.vc";
+    }
+    const origin = url.origin;
     if (allowed.includes(origin)) return origin;
   } catch {
     /* fall through */
@@ -230,36 +243,30 @@ export function sendPlayerCommand(
   frame: HTMLIFrameElement | null,
   cmd: PlayerCommand,
   value?: number | boolean
-): void {
-  if (!frame?.contentWindow) return;
+): string | null {
+  if (!frame?.contentWindow) return null;
   const targetOrigin = commandTargetOrigin(service, frame);
-  if (!targetOrigin) return;
+  if (!targetOrigin) return null;
   if (service.type === "keepfast") {
     frame.contentWindow.postMessage({ type: "KF_CMD", cmd, value }, targetOrigin);
-    return;
+    return null;
   }
-  // vidfast: {command, time?|level?|muted?}. `play` may carry a resume
-  // time (documented watch-party shape) — pass it through when given.
-  const payload: Record<string, unknown> = { command: cmd };
+  // https://docs.vidfast.vc/cmds: only send documented fields. Playback
+  // commands require the embedding website's external-controls permission.
+  const requestId = `singtv-${++requestSequence}`;
+  const payload: Record<string, unknown> = { command: cmd, requestId };
   if (cmd === "seek") payload.time = value;
   else if (cmd === "volume") payload.level = value;
   else if (cmd === "mute") payload.muted = value;
-  else if (cmd === "play" && typeof value === "number") payload.time = value;
   frame.contentWindow.postMessage(payload, targetOrigin);
-  // vidfast doesn't echo play/pause events back reliably — ask for a
-  // status snapshot so the overlay reflects the real player state.
-  if (cmd !== "getStatus") {
-    window.setTimeout(() => {
-      frame.contentWindow?.postMessage({ command: "getStatus" }, targetOrigin);
-    }, 150);
-  }
+  return requestId;
 }
 
 /**
- * All documented vidfast embed origins. The iframe URL may be served from
- * any of them (geo/domain rotation), so message filtering accepts each.
+ * Previous VidFast aliases, retained to migrate saved service settings.
+ * Current player docs use player.vidfast.vc as the browser-facing origin.
  */
-export const VIDFAST_ORIGINS = [
+const VIDFAST_LEGACY_ORIGINS = [
   "https://vidfast.pro",
   "https://vidfast.in",
   "https://vidfast.io",
@@ -270,6 +277,7 @@ export const VIDFAST_ORIGINS = [
   "https://vidfast.vc",
   "https://vidfast.bz",
 ];
+export const VIDFAST_ORIGINS = ["https://player.vidfast.vc", ...VIDFAST_LEGACY_ORIGINS];
 
 /** Origins allowed to post PLAYER_EVENT / MEDIA_DATA into the app. */
 export function playerOrigins(service: PlayService): string[] {
@@ -285,14 +293,18 @@ export function playerOrigins(service: PlayService): string[] {
 /** Parse a raw message event into a player event, filtered by service origin. */
 export function parseServicePlayerMessage(
   service: PlayService,
-  event: MessageEvent
-): { type: string; data: { event?: string; currentTime?: number; duration?: number } } | null {
+  event: MessageEvent,
+  frame?: HTMLIFrameElement | null
+): { type: string; data: Record<string, unknown> } | null {
   // Require a known embed origin: messages with an empty/opaque origin (e.g.
   // sandboxed frames or synthetic events) are never trusted.
   const origin = event.origin;
   if (!origin || !playerOrigins(service).includes(origin)) return null;
+  if (service.type === "vidfast" && frame !== undefined &&
+      (!frame?.contentWindow || event.source !== frame.contentWindow || origin !== commandTargetOrigin(service, frame))) return null;
   const raw = event.data as { type?: unknown; data?: unknown } | null;
   if (!raw || typeof raw !== "object") return null;
   if (raw.type !== "PLAYER_EVENT" && raw.type !== "MEDIA_DATA") return null;
-  return raw as { type: string; data: { event?: string; currentTime?: number; duration?: number } };
+  if (!raw.data || typeof raw.data !== "object" || Array.isArray(raw.data)) return null;
+  return raw as { type: string; data: Record<string, unknown> };
 }

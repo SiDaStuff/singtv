@@ -30,6 +30,11 @@ describe("isPlayerEventName", () => {
       "timeupdate",
       "episodechange",
       "playerstatus",
+      "ready",
+      "controlstatechange",
+      "volumechange",
+      "buffering",
+      "autoplayblocked",
     ]) {
       expect(isPlayerEventName(name)).toBe(true);
     }
@@ -86,6 +91,13 @@ describe("applyPlayerEvent", () => {
     expect(next.muted).toBe(true);
     expect(next.volume).toBe(0.3);
     expect(next.buffering).toBe(true);
+  });
+
+  it("reads audio and playback snapshots on push events without a status poll", () => {
+    expect(applyPlayerEvent(base, { event: "volumechange", currentTime: 12, duration: 100,
+      playing: true, muted: true, volume: 0.4 })).toMatchObject({ playing: true, muted: true, volume: 0.4 });
+    expect(applyPlayerEvent(base, { event: "timeupdate", currentTime: 15, duration: 100,
+      playing: true, muted: false })).toMatchObject({ playing: true, muted: false, currentTime: 15 });
   });
 
   it("resets timing when the embed advances to the next episode", () => {
