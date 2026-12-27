@@ -16,8 +16,21 @@ import {
 
 const keepfast: PlayService = DEFAULT_SERVICES[0]!;
 const vidfast: PlayService = DEFAULT_SERVICES[1]!;
+const vidup = DEFAULT_SERVICES.find((s) => s.id === "vidup")!;
 
 describe("service embed URL builders", () => {
+  it("builds VidUp movies and episodes with only supported parameters", () => {
+    const movie = new URL(buildServiceEmbedUrl(vidup, { kind: "movie", tmdbId: 603, imdbId: "tt0133093" },
+      { t: 126.8, sub: "fr", color: "#0a84ff" }));
+    expect(movie.origin + movie.pathname).toBe("https://vidup.cx/movie/603");
+    expect(Object.fromEntries(movie.searchParams)).toEqual({ autoPlay: "true", startAt: "126", sub: "fr", theme: "0a84ff" });
+    const episode = new URL(buildServiceEmbedUrl(vidup, { kind: "series", imdbId: "tt4052886", season: 1, episode: 5 },
+      { autoplay: false, autonext: false }));
+    expect(episode.pathname).toBe("/tv/tt4052886/1/5");
+    expect(Object.fromEntries(episode.searchParams)).toEqual({ autoPlay: "false", autoNext: "false", nextButton: "true" });
+    expect(() => buildServiceEmbedUrl(vidup, { kind: "series", tmdbId: 63174 })).toThrow(/season/);
+  });
+
   it("keepfast movie with tmdb", () => {
     expect(buildServiceEmbedUrl(keepfast, { kind: "movie", tmdbId: 603 })).toBe(
       "https://keepfast.st/embed/movie/603"
@@ -185,6 +198,11 @@ describe("local settings persistence", () => {
     const cfg = loadServiceConfig();
     expect(cfg.activeService).toBe("vidfast");
     expect(getActiveService(cfg).id).toBe("vidfast");
+    expect(cfg.services).toContainEqual(vidup);
+    setActiveService("vidup");
+    __resetConfigForTests();
+    expect(getActiveService().name).toBe("VidUp");
+    expect(loadServiceConfig().services.filter((s) => s.id === "vidup")).toHaveLength(1);
   });
 
   it("setActiveService switches and persists", () => {

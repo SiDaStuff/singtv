@@ -28,12 +28,18 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.json.JSONTokener;
 
 /**
  * Fire TV (Android) shell for Sing TV.
  *
  * Hosts the shared React + Vite web frontend from the APK assets via
- * WebViewAssetLoader (served over https://appassets.androidplatform.net so
+ * WebViewAssetLoader (served over the owner's https://sidastuff.com origin so
  * ES module scripts, secure context and localStorage all work without
  * file:// CORS issues). The shell is intentionally thin:
  *
@@ -45,8 +51,11 @@ import androidx.webkit.WebViewAssetLoader;
  *   and reloading the WebView.
  */
 public class MainActivity extends Activity {
-    private static final String START_URL =
-            "https://appassets.androidplatform.net/assets/index.html";
+    private static final String ORIGIN_MIGRATED = "sidastuff-origin-migrated-v1";
+    private static final String STORAGE_KEYS =
+            "['progress','singtv:prefs','singtv:service-config','singtv:search-recents']";
+    private int migrationStage;
+    private JSONObject legacyStorage;
 
     private FrameLayout root;
     private WebView webView;
@@ -93,28 +102,50 @@ public class MainActivity extends Activity {
         }
 
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .setDomain(AppOrigin.HOST)
+                .setHttpAllowed(false)
+                .addPathHandler(AppOrigin.ASSET_PATH, new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                String url = request.getUrl().toString();
+                if (AppOrigin.LEGACY_MIGRATION_URL.equals(url) || AppOrigin.MIGRATION_URL.equals(url)) {
+                    return localResponse(200, "OK", "<!doctype html><html><head><title>Sing TV</title>"
+                            + "<style>html{background:#0b1018}</style></head><body></body></html>");
+                }
+                if (AppOrigin.isBundledAsset(url)) {
+                    WebResourceResponse response = assetLoader.shouldInterceptRequest(request.getUrl());
+                    // Never fall through to a website for a missing bundled file.
+                    return response != null ? response : localResponse(404, "Not Found", "");
+                }
+                return null;
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String host = request.getUrl().getHost();
-                if ("appassets.androidplatform.net".equals(host)) {
-                    return false;
-                }
+                if (!request.isForMainFrame()) return false;
+                String url = request.getUrl().toString();
+                if (AppOrigin.isAppPage(url)) return false;
+                if (migrationStage == 1 && AppOrigin.LEGACY_MIGRATION_URL.equals(url)) return false;
+                if (migrationStage == 2 && AppOrigin.MIGRATION_URL.equals(url)) return false;
                 // Never let an embed/ad navigate the top-level app away; subframes
                 // (the player iframe) may navigate freely.
-                return request.isForMainFrame();
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                continueOriginMigration(view, url);
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && migrationStage != 0) {
+                    finishOriginMigration(false);
+                    return;
+                }
                 reportResourceError(request.getUrl().toString(), error.getErrorCode(),
                         error.getDescription().toString());
             }
@@ -161,7 +192,59 @@ public class MainActivity extends Activity {
         webView.setFocusableInTouchMode(true);
         webView.requestFocus();
 
-        webView.loadUrl(START_URL);
+        if (getPreferences(MODE_PRIVATE).getBoolean(ORIGIN_MIGRATED, false)) {
+            webView.loadUrl(AppOrigin.START_URL);
+        } else {
+            migrationStage = 1;
+            webView.loadUrl(AppOrigin.LEGACY_MIGRATION_URL);
+        }
+    }
+
+    private static WebResourceResponse localResponse(int status, String reason, String html) {
+        return new WebResourceResponse("text/html", "UTF-8", status, reason,
+                Collections.singletonMap("Cache-Control", "no-store"),
+                new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** Copy only app-owned settings/history, without sending storage to a server. */
+    private void continueOriginMigration(WebView view, String url) {
+        if (!url.equals(view.getUrl())) return;
+        if (migrationStage == 1 && AppOrigin.LEGACY_MIGRATION_URL.equals(url)) {
+            // Set the stage before evaluating so a repeated page-finished event
+            // cannot start two migrations. Both bootstrap documents are local.
+            migrationStage = 2;
+            view.evaluateJavascript("(function(){try{var out={};" + STORAGE_KEYS
+                    + ".forEach(function(k){var v=localStorage.getItem(k);if(v!==null)out[k]=v;});"
+                    + "return JSON.stringify(out);}catch(e){return null;}})()", result -> {
+                if (webView == null || migrationStage != 2 || !AppOrigin.LEGACY_MIGRATION_URL.equals(webView.getUrl())) return;
+                try {
+                    Object decoded = new JSONTokener(result).nextValue();
+                    if (!(decoded instanceof String)) { finishOriginMigration(false); return; }
+                    legacyStorage = new JSONObject((String) decoded);
+                    webView.loadUrl(AppOrigin.MIGRATION_URL);
+                } catch (JSONException | NullPointerException e) {
+                    finishOriginMigration(false);
+                }
+            });
+        } else if (migrationStage == 2 && AppOrigin.MIGRATION_URL.equals(url) && legacyStorage != null) {
+            migrationStage = 3;
+            String data = legacyStorage.toString();
+            view.evaluateJavascript("(function(){try{var values=JSON.parse(" + jsString(data) + ");"
+                    + STORAGE_KEYS + ".forEach(function(k){if(typeof values[k]==='string'&&localStorage.getItem(k)===null)"
+                    + "localStorage.setItem(k,values[k]);});return true;}catch(e){return false;}})()", result -> {
+                if (webView != null && migrationStage == 3 && AppOrigin.MIGRATION_URL.equals(webView.getUrl())) {
+                    finishOriginMigration("true".equals(result));
+                }
+            });
+        }
+    }
+
+    private void finishOriginMigration(boolean success) {
+        migrationStage = 0;
+        legacyStorage = null;
+        if (success) getPreferences(MODE_PRIVATE).edit().putBoolean(ORIGIN_MIGRATED, true).apply();
+        else Log.w("SingTV.Storage", "Origin migration incomplete; original storage retained");
+        if (webView != null) webView.loadUrl(AppOrigin.START_URL);
     }
 
     /** Native video fullscreen hides the app overlay; restore it before input. */

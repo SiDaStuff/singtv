@@ -29,4 +29,4 @@ $env:VITE_OMDB_PROXY_URL = "https://your-proxy.example.com/omdb"
 npm run android:build
 ```
 
-The proxy is read-only and uses no cookies/credentials, so `Access-Control-Allow-Origin: *` is safe for a public deployment. If you host it behind a custom domain, narrow `ALLOWED_ORIGINS` as needed (the Android WebView origin is `https://appassets.androidplatform.net`).
+The proxy is read-only and uses no cookies/credentials, so `Access-Control-Allow-Origin: *` is safe for a public deployment. If you host it behind a custom domain, narrow `ALLOWED_ORIGINS` as needed (the Android WebView origin is `https://sidastuff.com`; older APKs used `https://appassets.androidplatform.net`).

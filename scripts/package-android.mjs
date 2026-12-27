@@ -2,7 +2,7 @@
 /**
  * Stages the production web build into the Android app's assets:
  * dist/* -> android/app/src/main/assets/, served by MainActivity through
- * WebViewAssetLoader at https://appassets.androidplatform.net/assets/.
+ * WebViewAssetLoader at https://sidastuff.com/singtv-app/.
  *
  * Usage: node scripts/package-android.mjs   (run from the repo root)
  */

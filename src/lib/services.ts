@@ -1,18 +1,15 @@
 /**
  * Play-service registry.
  *
- * A "service" describes one embed provider. Two types are built in:
+ * A "service" describes one embed provider. Three types are built in:
  * - keepfast: https://keepfast.st/embed/movie/{tmdbId} | ?imdb=…
  *             https://keepfast.st/embed/tv/{tmdbId}/{s}/{e} | ?imdb=…&season=..&episode=..
  *             commands: {type:'KF_CMD', cmd, value}
  * - vidfast:  https://player.vidfast.vc/movie/{id}?autoPlay=true…
  *             https://player.vidfast.vc/tv/{id}/{s}/{e}?…
  *             {id} is IMDB ("tt…") or TMDB (numeric); commands: {command, time, level, muted}
- *
- * The active service is fetched at app launch from the config API
- * (VITE_CONFIG_API_URL) and cached in sessionStorage so a launch always
- * starts with the latest setting while avoiding a hard dependency when
- * the config endpoint is unreachable.
+ * - vidup:    https://vidup.cx/movie/{id} or /tv/{id}/{s}/{e}
+ *             PLAYER_EVENT and MEDIA_DATA, with controls inside the embed.
  */
 
 import type { TitleType } from "./models";
@@ -20,7 +17,7 @@ import type { TitleType } from "./models";
 export interface PlayService {
   id: string;
   name: string;
-  type: "keepfast" | "vidfast";
+  type: "keepfast" | "vidfast" | "vidup";
   baseUrl: string;
 }
 
@@ -30,10 +27,12 @@ export interface ServiceConfig {
   _updated?: string;
 }
 
-/** Built-in fallbacks, used before/without a config fetch. */
+const VIDUP_ORIGIN = "https://vidup.cx";
+
 export const DEFAULT_SERVICES: PlayService[] = [
   { id: "keepfast", name: "KeepFast", type: "keepfast", baseUrl: "https://keepfast.st/embed/" },
   { id: "vidfast", name: "VidFast", type: "vidfast", baseUrl: "https://player.vidfast.vc/" },
+  { id: "vidup", name: "VidUp", type: "vidup", baseUrl: VIDUP_ORIGIN + "/" },
 ];
 
 export interface EmbedSource {
@@ -49,10 +48,11 @@ export interface EmbedParams {
   t?: number;
   autoplay?: boolean;
   color?: string;
-  /** Subtitle language code (keepfast `sub`). */
+  /** Subtitle language code. */
   sub?: string;
   /** Auto-advance to the next episode when one ends. */
   autonext?: boolean;
+  nextButton?: boolean;
 }
 
 // ---------------------------------------------------------------- settings
@@ -70,7 +70,11 @@ function readStoredConfig(): ServiceConfig | null {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return null;
     const cfg = JSON.parse(raw) as ServiceConfig;
-    if (cfg && Array.isArray(cfg.services) && cfg.services.length > 0) return cfg;
+    if (cfg && Array.isArray(cfg.services) && cfg.services.length > 0) {
+      // Older installs persist the whole list, including the selected provider.
+      const missing = DEFAULT_SERVICES.filter((s) => !cfg.services.some((saved) => saved.id === s.id));
+      return { ...cfg, services: [...cfg.services, ...missing] };
+    }
     return null;
   } catch {
     return null;
@@ -174,23 +178,25 @@ export function buildServiceEmbedUrl(
       else url.searchParams.delete("autonext");
     }
   } else {
-    // vidfast: /movie/{id}?autoPlay=true&startAt=…&theme=…
+    // VidFast and VidUp: /movie/{id}?autoPlay=true&startAt=…&theme=…
     //          /tv/{id}/{s}/{e}?autoPlay=true&nextButton=true&autoNext=true…
     const id = genericId(source);
-    if (!id) throw new Error("vidfast embed: no id");
+    if (!id) throw new Error(service.type + " embed: no id");
     if (source.kind === "movie") {
       url.pathname += `movie/${id}`;
     } else {
       if (source.season == null || source.episode == null) {
-        throw new Error("vidfast tv embed needs season and episode");
+        throw new Error(service.type + " tv embed needs season and episode");
       }
       url.pathname += `tv/${id}/${source.season}/${source.episode}`;
-      url.searchParams.set("nextButton", "true");
+      url.searchParams.set("nextButton", String(params.nextButton ?? true));
       url.searchParams.set("autoNext", params.autonext === false ? "false" : "true");
     }
     url.searchParams.set("autoPlay", params.autoplay === false ? "false" : "true");
-    url.searchParams.set("remote", "true");
-    url.searchParams.set("fullscreenBehavior", "external");
+    if (service.type === "vidfast") {
+      url.searchParams.set("remote", "true");
+      url.searchParams.set("fullscreenBehavior", "external");
+    }
     if (params.sub) url.searchParams.set("sub", params.sub);
     if (params.t != null && params.t > 0) url.searchParams.set("startAt", String(Math.floor(params.t)));
     if (params.color) url.searchParams.set("theme", params.color.replace(/^#/, ""));
@@ -244,7 +250,7 @@ export function sendPlayerCommand(
   cmd: PlayerCommand,
   value?: number | boolean
 ): string | null {
-  if (!frame?.contentWindow) return null;
+  if (!frame?.contentWindow || service.type === "vidup") return null;
   const targetOrigin = commandTargetOrigin(service, frame);
   if (!targetOrigin) return null;
   if (service.type === "keepfast") {
@@ -283,6 +289,7 @@ export const VIDFAST_ORIGINS = ["https://player.vidfast.vc", ...VIDFAST_LEGACY_O
 
 /** Origins allowed to post PLAYER_EVENT / MEDIA_DATA into the app. */
 export function playerOrigins(service: PlayService): string[] {
+  if (service.type === "vidup") return [VIDUP_ORIGIN];
   if (service.type === "vidfast") return VIDFAST_ORIGINS;
   try {
     const u = new URL(service.baseUrl);
@@ -290,6 +297,25 @@ export function playerOrigins(service: PlayService): string[] {
   } catch {
     return [];
   }
+}
+
+const VIDUP_EVENTS = new Set(["play", "pause", "timeupdate", "seeked", "playerstatus", "ended"]);
+
+/** Validate the playback sample before using it to resolve an IMDb embed's TMDB id. */
+export function vidUpEventId(
+  data: Record<string, unknown>,
+  kind: "movie" | "tv",
+  season?: number,
+  episode?: number
+): number | null {
+  const { event, tmdbId, mediaType, currentTime, duration } = data;
+  if (typeof event !== "string" || !VIDUP_EVENTS.has(event) || mediaType !== kind) return null;
+  if (typeof tmdbId !== "number" || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) return null;
+  if (kind === "tv" && ((data.season != null && data.season !== season) ||
+      (data.episode != null && data.episode !== episode))) return null;
+  if (typeof currentTime !== "number" || !Number.isFinite(currentTime) || currentTime < 0 ||
+      typeof duration !== "number" || !Number.isFinite(duration) || duration < 0) return null;
+  return tmdbId;
 }
 
 /** Parse a raw message event into a player event, filtered by service origin. */
@@ -302,7 +328,7 @@ export function parseServicePlayerMessage(
   // sandboxed frames or synthetic events) are never trusted.
   const origin = event.origin;
   if (!origin || !playerOrigins(service).includes(origin)) return null;
-  if (service.type === "vidfast" && frame !== undefined &&
+  if ((service.type === "vidfast" || service.type === "vidup") && frame !== undefined &&
       (!frame?.contentWindow || event.source !== frame.contentWindow || origin !== commandTargetOrigin(service, frame))) return null;
   const raw = event.data as { type?: unknown; data?: unknown } | null;
   if (!raw || typeof raw !== "object") return null;

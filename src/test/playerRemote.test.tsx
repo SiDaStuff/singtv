@@ -5,6 +5,8 @@ import { PlayerScreen, type PlayTarget } from "../components/PlayerScreen";
 import { nav } from "../lib/spatialNav";
 import { __resetConfigForTests, saveServiceConfig, DEFAULT_SERVICES } from "../lib/services";
 import { getSeasonEpisodes } from "../lib/omdb";
+import { loadProgress, getProgress } from "../lib/progress";
+import { savePrefs, __resetPrefsForTests } from "../lib/prefs";
 
 vi.mock("../lib/omdb", () => ({ getSeasonEpisodes: vi.fn().mockResolvedValue([
   { episode: 1, title: "First episode", imdbId: null },
@@ -45,6 +47,7 @@ beforeEach(async () => {
   vi.mocked(getSeasonEpisodes).mockResolvedValue([{ episode: 1, title: "First episode", imdbId: null }]);
   localStorage.clear();
   __resetConfigForTests();
+  __resetPrefsForTests();
   nav.forgetScreen("player");
   nav.scopeScreen("home");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -165,6 +168,135 @@ describe("native movie remote input", () => {
     expect(container.querySelector("iframe")).not.toBeNull();
     await press("Escape");
     expect(onExit).toHaveBeenCalledOnce();
+  });
+});
+
+describe("VidUp playback", () => {
+  const show: PlayTarget = { kind: "tv", season: 1, episode: 1, item: {
+    ...target.item, type: "series", id: "omdb:tt4052886", imdbId: "tt4052886", tmdbId: 63174, totalSeasons: 2,
+  } };
+  const movie = { event: "play", mediaType: "movie", tmdbId: 603, currentTime: 120, duration: 7200, playing: true, muted: true };
+  const episode = { ...movie, mediaType: "tv", tmdbId: 63174, season: 1, episode: 1 };
+  async function mount(playTarget = target) {
+    await act(async () => { root.unmount(); });
+    saveServiceConfig({ activeService: "vidup", services: DEFAULT_SERVICES });
+    root = createRoot(container);
+    await act(async () => { root.render(<PlayerScreen target={playTarget} onExit={onExit} />); });
+    frame = container.querySelector("iframe")!;
+  }
+  async function emit(data: object, type = "PLAYER_EVENT", origin = "https://vidup.cx", source = frame.contentWindow) {
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { origin, source, data: { type, data } }));
+    });
+  }
+
+  it("routes Select to the built-in controls and restores SingTV focus on Back", async () => {
+    await mount();
+    const post = vi.spyOn(frame.contentWindow!, "postMessage");
+    await emit(movie);
+    expect(container.textContent).toContain("Playing · Muted");
+    expect(nav.current()).toBe("player-native-controls");
+    await press("Enter");
+    expect(document.activeElement).toBe(frame);
+    expect(container.querySelector(".player-embed-return")?.textContent).toContain("VidUp");
+    await press("Escape");
+    expect(document.activeElement?.textContent).toBe("Player controls");
+    expect(post).not.toHaveBeenCalled();
+    await press("Escape");
+    expect(onExit).toHaveBeenCalledOnce();
+  });
+
+  it("ignores unrelated frames, origins, titles and invalid timestamps", async () => {
+    await mount();
+    await emit(movie, "PLAYER_EVENT", "https://vidup.cx.example");
+    await emit(movie, "PLAYER_EVENT", "https://vidup.cx", window);
+    await emit({ ...movie, tmdbId: 42 });
+    await emit({ ...movie, currentTime: Infinity });
+    await emit(episode);
+    expect(loadProgress()).toEqual([]);
+  });
+
+  it("returns the remote to Retry after a connection error in the embedded controls", async () => {
+    await mount();
+    await emit(movie);
+    await press("Enter");
+    expect(document.activeElement).toBe(frame);
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("singtv:resourceerror", {
+        detail: { url: frame.src, errorCode: -11, description: "net::ERR_SSL_PROTOCOL_ERROR" },
+      }));
+    });
+    expect(container.textContent).toContain("Secure connection failed");
+    expect(container.querySelector(".player-screen")?.getAttribute("data-embed-controls")).toBe("false");
+    expect(nav.current()).toBe("player-retry");
+    expect(container.textContent).toContain("Try KeepFast");
+    expect(container.textContent).toContain("Try VidFast");
+    await press("Enter");
+    expect(container.querySelector("iframe")).not.toBe(frame);
+    expect(nav.current()).toBe("player-native-controls");
+  });
+
+  it("resolves IMDb playback, flushes seeks and pauses, then resumes at the saved time", async () => {
+    const imdb = { ...target, item: { ...target.item, tmdbId: null } };
+    await mount(imdb);
+    expect(new URL(frame.src).pathname).toBe("/movie/tt0133093");
+    await emit(movie);
+    await emit({ ...movie, event: "timeupdate", currentTime: 121 });
+    await emit({ ...movie, event: "seeked", currentTime: 230 });
+    expect(getProgress(target.item.id)).toMatchObject({ watched: 230, tmdbId: 603 });
+    await emit({ m603: { id: 603, type: "movie", last_updated: Date.now() - 1000,
+      progress: { watched: 119, duration: 7200 } } }, "MEDIA_DATA");
+    await act(async () => { await vi.advanceTimersByTimeAsync(8001); });
+    expect(getProgress(target.item.id)?.watched).toBe(230);
+    await emit({ ...movie, event: "pause", currentTime: 233.8 });
+    await mount(imdb);
+    expect(new URL(frame.src).searchParams.get("startAt")).toBe("233");
+    await emit({ ...movie, event: "ended", currentTime: 7200 });
+    await emit({ m603: { id: 603, type: "movie", progress: { watched: 300, duration: 7200 } } }, "MEDIA_DATA");
+    await emit({ ...movie, event: "pause" });
+    expect(getProgress(target.item.id)?.completed).toBe(true);
+  });
+
+  it("imports only the matching movie or episode from a library snapshot", async () => {
+    const library = {
+      m603: { id: 603, type: "movie", progress: { watched: 90.5, duration: 7200 } },
+      t63174: { id: 63174, type: "tv", progress: { watched: 909, duration: 1300 },
+        last_season_watched: 1, last_episode_watched: 2, show_progress: {
+          s1e1: { season: 1, episode: 1, progress: { watched: 237.6, duration: 2300 } },
+        } },
+    };
+    await mount();
+    await emit(library, "MEDIA_DATA");
+    expect(loadProgress()).toHaveLength(1);
+    expect(getProgress(target.item.id)?.watched).toBe(90.5);
+    await mount(show);
+    await emit({ ...episode, episode: 2 });
+    await emit(library, "MEDIA_DATA");
+    expect(getProgress(show.item.id + ":s1e1")).toMatchObject({ watched: 237.6, duration: 2300 });
+    expect(loadProgress()).toHaveLength(2);
+  });
+
+  it("advances once across seasons and ignores late messages from the previous iframe", async () => {
+    await mount(show);
+    const old = frame.contentWindow;
+    expect(new URL(frame.src).searchParams.get("autoNext")).toBe("false");
+    await emit({ ...episode, event: "ended" });
+    expect(getProgress(show.item.id + ":s1e1")?.completed).toBe(true);
+    frame = container.querySelector("iframe")!;
+    expect(new URL(frame.src).pathname).toBe("/tv/63174/2/1");
+    await emit(episode, "PLAYER_EVENT", "https://vidup.cx", old);
+    expect(loadProgress()).toHaveLength(1);
+  });
+
+  it("respects disabled autoplay and keeps the next episode accessible", async () => {
+    savePrefs({ autoplayNext: false });
+    await mount(show);
+    await emit({ ...episode, event: "ended" });
+    expect(container.querySelector("iframe")).toBe(frame);
+    await press("ArrowRight");
+    expect(nav.current()).toBe("player-next");
+    await press("Enter");
+    expect(new URL(container.querySelector("iframe")!.src).pathname).toBe("/tv/63174/2/1");
   });
 });
 

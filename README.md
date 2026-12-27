@@ -11,8 +11,8 @@ src/                    Shared web frontend (all app logic lives here)
   lib/keys.ts           Shared Back / Activate / text-field helpers
   lib/omdb.ts           OMDb metadata service (+ optional proxy mode, filters, caches)
   lib/tmdb.ts           Optional TMDB details
-  lib/embed.ts          keepfast/vidfast embed URLs + player message state machine
-  lib/services.ts       Play-service switching + origin-checked postMessage commands
+  lib/embed.ts          Playback state, seeking and episode helpers
+  lib/services.ts       Provider settings, embed URLs and origin-checked player messages
   lib/progress.ts       Watch history + resume positions (localStorage 'progress')
   lib/prefs.ts          Playback/accessibility prefs (autoplay, subtitles, reduced motion)
   lib/searchRecents.ts  Recent search queries
@@ -31,7 +31,9 @@ The frontend is the single source of truth: the same components, styling, state 
 
 ### How the APK hosts the web app
 
-`npm run build` produces `dist/` (relative asset paths, `base: "./"`). `node scripts/package-android.mjs` copies it into `android/app/src/main/assets/`. `MainActivity` serves those files through `WebViewAssetLoader` at `https://appassets.androidplatform.net/assets/index.html` — **no dev server and no network dependency for the app itself** (only metadata, sports API and embeds go out over HTTPS).
+`npm run build` produces `dist/` (relative asset paths, `base: "./"`). `node scripts/package-android.mjs` copies it into `android/app/src/main/assets/`. `MainActivity` serves those files through `WebViewAssetLoader` at `https://sidastuff.com/singtv-app/index.html` — **no dev server and no network dependency for the app itself** (only metadata, sports API and embeds go out over HTTPS). The owner-controlled domain is configured in `AppOrigin.java` with `setDomain`. Reserve `/singtv-app/` for APK files; this does not upload files or change the live website. Missing local assets do not fall through to website content, and only the bundled index can be a top-level app page.
+
+On the first launch after this origin change, two local bootstrap documents copy watch history, preferences, player selection and recent searches from the old `appassets.androidplatform.net` storage. Existing values at the new origin are preserved, and the old storage is retained. No storage is uploaded. Settings → About → App origin shows the actual active origin.
 
 - Remote D-pad/Enter/Back are consumed in `MainActivity.dispatchKeyEvent` and forwarded to the web app as `keydown` events (Back => keyCode 27 / Escape). Media Play-Pause / Next keys become `singtv:mediaplaypause` / `singtv:medianext` CustomEvents handled by the player.
 - Top-level navigation away from the asset host is blocked; cleartext HTTP is disabled (`usesCleartextTraffic="false"`).
@@ -102,7 +104,7 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 - Fetches are cached briefly, use an `AbortController` + 10 s timeout, and retry in place (no page reload). Back leaves playback first; D-pad focus is confined to the player overlay while watching.
 
 ### Settings
-- Play service switch (KeepFast / VidFast), persisted immediately.
+- Play service switch (KeepFast / VidFast / VidUp), persisted immediately.
 - Playback & accessibility: Autoplay next episode, subtitle language, Reduce motion (applies `.reduce-motion`; OS `prefers-reduced-motion` is also honored).
 - Data: Clear watch history; Reload app (uses the Android shell reload when available).
 - About & diagnostics: version (`__APP_VERSION__` from `package.json`), runtime, metadata API mode (proxy/direct/none), TMDB status, recently watched count.
@@ -122,8 +124,19 @@ Without any OMDb configuration the app runs in **demo mode** (branding, Settings
 - Browser checks cover navigation, search states, details/player logic, and pure helpers for embeds, progress, prefs, recents, keys and origin security.
 
 **Pending — requires a physical Fire TV / ADB device:**
-- Further device verification requires an attached Fire TV: compact keyboard/navigation, keepfast/vidfast autoplay and postMessage inside the Android WebView, HTML5 fullscreen custom-view Back handling, streaming/CDN reachability from the device network, and 10-foot UI legibility.
+- Further device verification requires an attached Fire TV: compact keyboard/navigation, KeepFast/VidFast/VidUp autoplay and postMessage inside the Android WebView, HTML5 fullscreen custom-view Back handling, streaming/CDN reachability from the device network, and 10-foot UI legibility.
 - Integration/device checklist: D-pad navigation across all screens; Select activation; Back chain Player → Details → Home and Sports player → Sports; live search and keyboard/results/recent navigation; overlay reveal/hide/seek/mute; Next Episode and episodechange auto-advance; subtitle + autoplay prefs; Recently watched replay/remove/clear and resume; Reload app; network loss/recovery; hardware Play/Pause and Next keys.
+
+### VidUp on Fire OS
+
+Choose **Settings → Player → VidUp**. During playback, select **Player controls**
+to send remote input to VidUp for playback, seeking and audio. Press **Back**
+to return to SingTV. VidUp documents playback events but does not specify a
+command format for these actions.
+
+SingTV uses `PLAYER_EVENT` and the matching entry from `MEDIA_DATA` to save
+progress in the same watch history as the other players. SingTV manages Next
+Episode and autoplay so each episode resumes at its own saved position.
 
 ### VidFast controls on Fire OS
 
@@ -145,12 +158,33 @@ is no recurring status polling or automatic retry of rejected controls.
 
 **Provider requirement:** external playback/seek/audio commands require a
 DNS-verified HTTPS embedding website with VidFast's external-controls switch
-enabled. Fire OS serves the bundled app from `appassets.androidplatform.net`,
-which this app cannot DNS-verify. Changing message fields or referrers cannot grant
-that permission. VidFast may also require a real viewer action inside its player.
+enabled. The current Fire OS shell uses the owner's `https://sidastuff.com`
+origin through Android's custom-domain asset loader. Older APKs used
+`appassets.androidplatform.net`, which the app owner cannot verify.
+Changing the origin does not grant website permission by itself: complete the
+dashboard/DNS steps below. VidFast may also require a real viewer action inside its player.
 The API integration is enabled for ready sessions; the app does not infer a denial
 from the device type or origin. It reports the actual code/message only when the
 provider rejects a command, and does not imply the control succeeded.
+
+#### Authorize sidastuff.com
+
+1. In VidFast Dashboard → Websites, add `sidastuff.com` (no path).
+2. On its Verification tab, copy the TXT record VidFast generates. In the
+   `sidastuff.com` DNS zone, the host/name will normally be `_vidfast-verification`
+   (full name `_vidfast-verification.sidastuff.com`). Use the **exact value from
+   your VidFast dashboard**; it is account-specific and cannot be supplied by the app.
+   Keep this TXT record after verification. Do not replace existing A/CNAME records.
+3. Click Check verification and wait for Ownership verified.
+4. Open Player → External Player Controls / Watch Party API, turn on Allow
+   external player controls, and confirm API active.
+5. Install the rebuilt APK with `adb install -r` and reopen the title to create
+   a fresh iframe. Settings → About should show App origin `https://sidastuff.com`.
+
+If an OMDb proxy has a restrictive CORS allowlist, allow `https://sidastuff.com`.
+Native origin routing tests run with `cd android && ./gradlew testDebugUnitTest`.
+Device validation is still needed for the one-time storage transfer and the
+referrer/command authorization actually observed by VidFast.
 
 When VidFast rejects a control or does not confirm it within ten seconds, the app
 automatically switches to its built-in TV controls. Interaction/ad prompts also

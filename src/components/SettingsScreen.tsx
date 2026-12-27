@@ -1,7 +1,7 @@
 /**
  * Settings screen — D-pad friendly configuration.
  *
- * - Play service (keepfast/vidfast)
+ * - Play service
  * - Playback & accessibility prefs (autoplay next, subtitle language, reduced motion)
  * - Data (clear Continue Watching) + About/diagnostics + restart hint
  *
@@ -75,7 +75,7 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
         <section className="settings-section" aria-label="Player">
         <h2 className="title-md">Player</h2>
         <p className="muted settings-hint">
-          If a movie will not load, try the other player.
+          If a title won’t load, try another player.
         </p>
 
         <div className="settings-list">
@@ -169,6 +169,8 @@ export function SettingsScreen({ onBack }: SettingsScreenProps) {
           <dd>{typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"}</dd>
           <dt>Runtime</dt>
           <dd>{platform.isAndroid ? "Fire TV / Android shell" : platform.isNative ? "Native WebView" : "Browser"}</dd>
+          <dt>App origin</dt>
+          <dd>{window.location.origin}</dd>
           <dt>Metadata API</dt>
           <dd>{apiLabel}</dd>
           <dt>TMDB details</dt>

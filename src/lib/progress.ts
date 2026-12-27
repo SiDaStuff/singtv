@@ -2,7 +2,7 @@
  * Continue-watching persistence.
  *
  * Two trackers feed one store:
- * 1. MEDIA_DATA messages from keepfast (documented 'progress' shape).
+ * 1. MEDIA_DATA snapshots from the active provider.
  * 2. Our own fallback records written from PLAYER_EVENT timeupdate/ended,
  *    keyed by the id we embedded — so progress works for imdb-embeds too.
  *
@@ -198,6 +198,37 @@ export function fromMediaData(
     duration: Number.isFinite(duration) && duration > 0 ? duration : null,
     last_updated: Date.now(),
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** VidUp sends the entire library. Only take the active movie or episode. */
+export function vidUpProgress(
+  data: Record<string, unknown>,
+  tmdbId: number,
+  kind: "movie" | "tv",
+  season?: number,
+  episode?: number
+): { watched: number; duration: number; updated?: number } | null {
+  const entry = data[(kind === "tv" ? "t" : "m") + tmdbId];
+  if (!isRecord(entry) || entry.id !== tmdbId || entry.type !== kind) return null;
+  let sample = entry;
+  if (kind === "tv") {
+    if (season == null || episode == null) return null;
+    const episodes = entry.show_progress;
+    const match = isRecord(episodes) && episodes[`s${season}e${episode}`];
+    if (isRecord(match) && match.season === season && match.episode === episode) {
+      sample = match;
+    } else if (entry.last_season_watched !== season || entry.last_episode_watched !== episode) return null;
+  }
+  if (!isRecord(sample.progress)) return null;
+  const { watched, duration } = sample.progress;
+  if (typeof watched !== "number" || !Number.isFinite(watched) || watched < 0 ||
+      typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0) return null;
+  const updated = typeof sample.last_updated === "number" && Number.isFinite(sample.last_updated) ? sample.last_updated : undefined;
+  return { watched, duration, updated };
 }
 
 /** Upsert using a metadata-preserving merge (keeps poster/year/tmdbId). */
